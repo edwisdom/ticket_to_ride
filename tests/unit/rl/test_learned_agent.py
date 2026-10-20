@@ -68,3 +68,46 @@ def test_the_arena_records_it_and_the_leaderboard_rates_it(
     spec = f"ppo:{tiny_checkpoint}"
     standing = next(s for s in report.standings if s.spec == spec)
     assert standing.games == 24
+
+
+def test_the_server_seats_it_on_its_board_and_refuses_another(
+    tiny_checkpoint: Path, tmp_path: Path
+) -> None:
+    """`ttr serve --agents ...,ppo:<checkpoint>`: a person plays it, a spectator watches it
+    reason, the review replays it -- and a game on a board it never learned is refused."""
+    import random  # noqa: PLC0415
+
+    from fastapi.testclient import TestClient  # noqa: PLC0415 -- the web extra
+    from web_rig import new_game, new_player, play_out  # noqa: PLC0415
+
+    from ticket_to_ride.ui.web.app import create_app  # noqa: PLC0415
+
+    spec = f"ppo:{tiny_checkpoint}"
+    app = create_app(
+        db=tmp_path / "play.db",
+        results=None,
+        opponents=["h3", spec],
+        resamples=50,
+        static=tmp_path / "no-client-built",
+    )
+    with TestClient(app) as client:
+        names = {agent["spec"]: agent["name"] for agent in client.get("/api/agents").json()}
+        assert names[spec] == "PPO (tiny)"
+        player = new_player(client)
+        refused = client.post(
+            "/api/games",
+            json={"mode": "play", "map": "usa", "opponent": spec, "player_id": player},
+        )
+        assert refused.status_code == 400 and "plays only mini" in refused.text
+
+        game = new_game(client, player, "mini", spec, rated=False, seat=0)
+        assert play_out(client, game["id"], random.Random(1)).over is not None
+        review = client.get(f"/api/games/{game['id']}/review").json()
+        explained = [ply["explanation"] for ply in review["plies"] if ply["explanation"]]
+        assert explained and all(e["tier"] == "ppo" for e in explained)
+
+        watch = client.post(
+            "/api/games", json={"mode": "spectate", "map": "mini", "agents": [spec, "h3"]}
+        )
+        assert watch.status_code == 201, watch.text
+        assert play_out(client, watch.json()["id"], random.Random(2)).over is not None
