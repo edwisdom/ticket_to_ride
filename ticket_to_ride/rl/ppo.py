@@ -762,6 +762,9 @@ class Trainer:
 
     def done(self) -> str | None:
         cfg, p = self.cfg, self.progress
+        if (self.run.path / "STOP").exists():
+            # `touch <run>/STOP` ends a run cleanly: a last evaluation and checkpoint.
+            return "stop file"
         if cfg.steps and p.steps >= cfg.steps:
             return "steps"
         if cfg.minutes and self.elapsed() >= cfg.minutes * 60:
@@ -912,6 +915,7 @@ def train(cfg: TrainConfig, *, resume: str | None = None, root: Path | None = No
     """Run training to a stopping condition; returns the run directory."""
     if resume:
         run = Run.open(resume)
+        (run.path / "STOP").unlink(missing_ok=True)
         run.note_resume({"overrides": asdict(cfg)})
     else:
         device = resolve_device(cfg.device)
