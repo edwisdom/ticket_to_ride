@@ -52,6 +52,7 @@ def scenario() -> SimpleNamespace:
         boot_margin=np.array([[0.05, -0.05], [0.2, -0.2]], dtype=np.float32),
         phi=None,
         boot_phi=np.zeros((n, 2), dtype=np.float32),
+        phi_end=np.zeros((t, n, 2), dtype=np.float32),
     )
 
 
@@ -133,3 +134,18 @@ def test_ticket_shaping_adds_the_change_in_potential_and_telescopes() -> None:
     unshaped.value = r.value
     unshaped.boot = r.boot
     np.testing.assert_allclose(madv, advantages(cast("Rollout", unshaped), 1.0)[2])
+
+
+def test_a_ticket_bonus_keeps_the_final_potential_in_the_return() -> None:
+    """With `ticket_bonus` the potential ends at the scaled ticket points, so a finished
+    game's advantage (lambda 1, zero values) is `R + Φ_end - Φ(here)`."""
+    r = scenario()
+    r.value = torch.zeros_like(r.value)
+    r.boot = np.zeros_like(r.boot)
+    r.phi = torch.zeros((6, 2), dtype=torch.float32)
+    r.phi_end[3, 0] = [0.3, -0.2]
+    r.phi_end[4, 1] = [-0.1, 0.4]
+    adv, _, _, _ = advantages(cast("Rollout", r), 1.0)
+    assert adv[0, 0] == pytest.approx(1.0 + 0.3)
+    assert adv[1, 0] == pytest.approx(-1.0 - 0.2)
+    assert adv[3, 1] == pytest.approx(-1.0 - 0.1)

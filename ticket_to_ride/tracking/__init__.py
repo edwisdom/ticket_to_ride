@@ -77,8 +77,14 @@ class Run:
         source = provenance()
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         sha = source["git_sha"] or "nogit"
-        path = root / f"{stamp}-{name}-{sha}{'-dirty' if source['dirty'] else ''}"
-        path.mkdir(parents=True, exist_ok=False)
+        base = f"{stamp}-{name}-{sha}{'-dirty' if source['dirty'] else ''}"
+        path = root / base
+        # Two runs started in the same second (a league loop, a test) get distinct names.
+        suffix = 1
+        while path.exists():
+            suffix += 1
+            path = root / f"{base}-{suffix}"
+        path.mkdir(parents=True)
         (path / "checkpoints").mkdir()
         if source["dirty"]:
             (path / "workdir.patch").write_text(source["diff"], encoding="utf-8")

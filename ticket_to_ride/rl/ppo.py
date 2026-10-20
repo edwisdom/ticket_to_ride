@@ -85,6 +85,11 @@ class TrainConfig:
     #: Potential-based shaping on ticket progress, return units per point of estimated
     #: ticket settlement (rl/shaping.py; PLAN.md §6.3 scheme B). 0: off.
     ticket_shaping: float = 0.0
+    #: Count ticket points in the return: the potential ends at `ticket_shaping` x the
+    #: final ticket points instead of 0, so the objective becomes win + that bonus. Not
+    #: win-optimal by design -- it trains a ticket-playing style specialist for the league.
+    #: Scripted opponents only (the bootstrap's zero-sum negation no longer holds).
+    ticket_bonus: bool = False
     # -- opponents (rl/league.py)
     opponents: str = "scripted"
     tiers: tuple[str, ...] = ("h1", "h2", "h3", "h4", "h5", "h6")
@@ -230,6 +235,9 @@ class Rollout:
         #: seat's where the rollout cut it. `None` without.
         self.phi: torch.Tensor | None = None
         self.boot_phi = np.zeros((n, 2), dtype=np.float32)
+        #: The potential each seat ends a game at: 0, or with `ticket_bonus` its ticket
+        #: points scaled.
+        self.phi_end = np.zeros((t, n, 2), dtype=np.float32)
         if cfg.ticket_shaping:
             self.phi = torch.zeros((t, n), device=device)
 
@@ -412,6 +420,8 @@ class Collector:
         margin = points - points[:, ::-1]
         rollout.ret[t, e] = column(seats.ret)
         rollout.marg[t, e] = np.tanh(margin / self.cfg.margin_scale)
+        if self.cfg.ticket_bonus:
+            rollout.phi_end[t, e] = self.cfg.ticket_shaping * ticket_points
         score = np.where(rank < rank[:, ::-1], 1.0, np.where(rank > rank[:, ::-1], 0.0, 0.5))
 
         roles = self.roles[e]
@@ -480,7 +490,7 @@ def advantages(
         ended = rollout.done[t]
         if ended.any():
             next_v[ended] = 0.0
-            next_phi[ended] = 0.0
+            next_phi[ended] = rollout.phi_end[t, ended]
             next_m[ended] = 0.0
             next_a[ended] = 0.0
             next_ma[ended] = 0.0
@@ -742,6 +752,8 @@ class Trainer:
             self.league.add(first, step=0)
         elif cfg.opponents != "scripted":
             raise ValueError("opponents must be scripted, league or frozen:<checkpoint>")
+        if cfg.ticket_bonus and (cfg.opponents != "scripted" or not cfg.ticket_shaping):
+            raise ValueError("ticket_bonus needs ticket_shaping > 0 and scripted opponents")
         self.league.refresh()
         # Training decks start far above the evaluation decks (`eval_seed_root`), and a
         # resumed run continues past every game played so far rather than replaying them.

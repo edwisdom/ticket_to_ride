@@ -133,3 +133,11 @@ def test_ticket_shaping_runs_end_to_end(tmp_path: Path) -> None:
     updates = read_metrics(path, "update")
     assert updates and all(row["policy/mask_violations"] == 0 for row in updates)
     assert checkpoint.load(path / "checkpoints" / "latest.pt")["config"]["ticket_shaping"] == 0.005
+
+
+def test_a_ticket_bonus_trains_a_style_specialist_against_the_tiers(tmp_path: Path) -> None:
+    cfg = tiny(steps=256, ticket_shaping=0.02, ticket_bonus=True, eval_every=0)
+    path = train(cfg, root=tmp_path)
+    assert read_metrics(path, "update")[-1]["policy/mask_violations"] == 0
+    with pytest.raises(ValueError, match="ticket_bonus"):
+        train(tiny(steps=64, ticket_bonus=True, opponents="league"), root=tmp_path)
