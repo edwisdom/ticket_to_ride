@@ -8,9 +8,11 @@ Three kinds of opponent, mixed by `TrainConfig.opponents`:
   time teach the most, and the floor keeps every tier in the mix.
 * **self** -- the current policy in both seats. Both seats are learner seats and both
   produce training data; GAE runs per seat (`ppo.advantages`).
-* **frozen** -- a past checkpoint, or the exploitability probe's target, played by its own
-  network in Python. Pool members are drawn by PFSP, weight `(1 - p)^2` (PLAN.md §7.1):
-  the ones the learner still loses to come up most.
+* **frozen** -- a past checkpoint, a permanent population member (an exploiter, a style
+  specialist, an earlier champion; `TrainConfig.population`), or the exploitability probe's
+  target, played by its own network in Python. Members are drawn by PFSP, weight
+  `(1 - p)^2` (PLAN.md §7.1, AlphaStar's main agents): the ones the learner still loses to
+  come up most. Permanent members are never evicted.
 
 Modes: `scripted`; `league` (PLAN.md §7.1's mix: current, past, scripted); and
 `frozen:<checkpoint>`, the exploitability probe (§11), where the target is the only
@@ -45,6 +47,9 @@ class Member:
     step: int
     score: float = 0.5
     games: int = 0
+    #: What its games are logged under: `past` for a snapshot, else the member's name.
+    label: str = "past"
+    permanent: bool = False
 
 
 @dataclass
@@ -80,19 +85,29 @@ class League:
 
     # -- the pool --------------------------------------------------------
 
-    def add(self, path: str | Path, step: int) -> Member:
-        member = Member(uid=self.next_uid, path=str(path), step=step)
+    def add(
+        self, path: str | Path, step: int, *, label: str = "past", permanent: bool = False
+    ) -> Member:
+        member = Member(
+            uid=self.next_uid, path=str(path), step=step, label=label, permanent=permanent
+        )
         self.next_uid += 1
         self.pool.append(member)
         return member
 
     def evict(self) -> None:
-        """Retire the oldest members beyond `pool_size`: new games stop drawing them."""
-        while len(self.pool) > self.pool_size:
-            member = self.pool.pop(0)
+        """Retire the oldest snapshots beyond `pool_size`: new games stop drawing them.
+        Permanent members stay."""
+        snapshots = [m for m in self.pool if not m.permanent]
+        while len(snapshots) > self.pool_size:
+            member = snapshots.pop(0)
+            self.pool.remove(member)
             self.retired.append(member)
             if member.uid in self.drawable:
                 self.drawable.remove(member.uid)
+
+    def permanent_paths(self) -> set[str]:
+        return {m.path for m in self.pool if m.permanent}
 
     def refresh(self) -> None:
         """Choose which pool members new games may draw: up to `active` of them, by PFSP.
@@ -143,7 +158,7 @@ class League:
                 return "self", LEARNER
             if u < self.p_self + self.p_past and self.drawable:
                 uid = int(self.rng.choice(self.drawable))
-                return "past", uid
+                return next(m.label for m in self.pool if m.uid == uid), uid
         return self._tier(), SCRIPTED
 
     def _tier(self) -> str:
@@ -168,6 +183,9 @@ class League:
             out["league/pool_size"] = len(self.pool)
             out["league/pool_score_mean"] = float(np.mean([m.score for m in self.pool]))
             out["league/pool_score_min"] = float(np.min([m.score for m in self.pool]))
+        for m in self.pool:
+            if m.permanent:
+                out[f"league/p_{m.label}"] = m.score
         return out
 
     # -- checkpointing ----------------------------------------------------

@@ -141,3 +141,52 @@ def test_a_ticket_bonus_trains_a_style_specialist_against_the_tiers(tmp_path: Pa
     assert read_metrics(path, "update")[-1]["policy/mask_violations"] == 0
     with pytest.raises(ValueError, match="ticket_bonus"):
         train(tiny(steps=64, ticket_bonus=True, opponents="league"), root=tmp_path)
+
+
+def test_the_magnet_and_the_entropy_floor_act(tmp_path: Path) -> None:
+    """KL to the magnet is logged (and near 0 right after a refresh: only the update's own
+    steps separate the two), and the entropy coefficient adapts inside its bounds."""
+    cfg = tiny(
+        steps=1024, kl_coef=0.1, magnet_every=256, entropy_target=5.0, entropy_bounds="0.001,0.05"
+    )
+    path = train(cfg.with_overrides(["eval_every=0"]), root=tmp_path)
+    updates = read_metrics(path, "update")
+    assert all("train/kl_magnet" in row for row in updates)
+    assert 0.0 <= updates[0]["train/kl_magnet"] < 0.01
+    coefs = [row["train/entropy_coef"] for row in updates]
+    assert coefs[0] == 0.01 and coefs[-1] > coefs[0], "an unreachable target raises the coef"
+    assert max(coefs) <= 0.05
+
+
+def test_permanent_members_are_played_and_never_evicted(
+    tmp_path: Path, tiny_checkpoint: Path
+) -> None:
+    cfg = tiny(
+        steps=1024,
+        opponents="league",
+        population=str(tiny_checkpoint),
+        league_self=0.0,
+        league_past=1.0,
+        snapshot_every=128,
+        pool_size=1,
+        active_opponents=4,
+        eval_every=0,
+    )
+    path = train(cfg, root=tmp_path)
+    labels = {k for row in read_metrics(path, "games") for k in row if k.startswith("games/vs_")}
+    assert "games/vs_tiny/score" in labels
+    latest = checkpoint.load(path / "checkpoints" / "latest.pt")
+    members = latest["league"]["pool"]
+    assert [m["label"] for m in members if m["permanent"]] == ["tiny"]
+    assert sum(not m["permanent"] for m in members) == 1  # snapshots evicted to pool_size
+    assert "league/p_tiny" in read_metrics(path, "update")[-1]
+
+
+def test_forced_ticket_draws_explore_and_leave_the_keep_to_the_learner(tmp_path: Path) -> None:
+    cfg = tiny(steps=512, forced_ticket_draws=0.3, forced_draw_trains=45, eval_every=0)
+    path = train(cfg, root=tmp_path)
+    updates = read_metrics(path, "update")
+    assert sum(row["explore/forced_ticket_draws"] for row in updates) > 0
+    assert all(row["policy/mask_violations"] == 0 for row in updates)
+    # The keeps after forced draws are the learner's decisions.
+    assert any(row.get("phase/keep", 0) > 0 for row in updates)

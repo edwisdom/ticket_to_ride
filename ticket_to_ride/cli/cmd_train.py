@@ -8,11 +8,13 @@ and everything else works without the `rl` extra.
     ttr train --name probe --opponents frozen:runs/<run>/checkpoints/best.pt --steps 30000000
     ttr train --resume runs/<run>
     ttr panel runs/<run>/checkpoints/best.pt --blocks 1000
+    ttr league --dir runs/league1 --init <checkpoint> --population <a>,<b> --holdout <c>
 """
 
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Annotated
 
@@ -116,3 +118,51 @@ def panel_command(
     console.print(table)
     panel = ", ".join(f"{k} {v:.0f}" for k, v in result.panel_elo.items())
     console.print(f"panel ratings in the same fit: {panel}; {result.seconds:.1f} s of play")
+
+
+def league_command(
+    directory: Annotated[str, typer.Option("--dir", help="The loop's directory.")],
+    init: Annotated[
+        str | None, typer.Option("--init", help="The main agent's starting weights.")
+    ] = None,
+    population: Annotated[
+        str, typer.Option("--population", help="Comma-separated permanent members.")
+    ] = "",
+    holdout: Annotated[
+        str, typer.Option("--holdout", help="Comma-separated agents to evaluate against.")
+    ] = "",
+    iterations: Annotated[int, typer.Option("--iterations")] = 4,
+    main_steps: Annotated[int, typer.Option("--main-steps")] = 40_000_000,
+    exploiter_steps: Annotated[int, typer.Option("--exploiter-steps")] = 30_000_000,
+    main: Annotated[
+        list[str] | None, typer.Option("--main", help="key=value for the main agent.")
+    ] = None,
+    exploiter: Annotated[
+        list[str] | None, typer.Option("--exploiter", help="key=value for each exploiter.")
+    ] = None,
+) -> None:
+    """An exploiter league: the main agent trains against a growing population, and after
+    each iteration an exploiter trained only against it joins (rl/exploiters.py).
+
+    Rerun with the same `--dir` to continue; `--iterations` may be raised.
+    """
+    from ticket_to_ride.rl.exploiters import LoopConfig, load, run_loop  # noqa: PLC0415
+
+    state_file = Path(directory) / "league.json"
+    if state_file.exists():
+        cfg = replace(LoopConfig.from_dict(load(state_file).config), iterations=iterations)
+    else:
+        if init is None:
+            raise typer.BadParameter("a new league needs --init")
+        cfg = LoopConfig(
+            dir=directory,
+            init=init,
+            population=tuple(p for p in population.split(",") if p),
+            holdout=tuple(h for h in holdout.split(",") if h),
+            iterations=iterations,
+            main_steps=main_steps,
+            exploiter_steps=exploiter_steps,
+            main=tuple(main or ()),
+            exploiter=tuple(exploiter or ()),
+        )
+    run_loop(cfg)

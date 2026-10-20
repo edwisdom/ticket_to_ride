@@ -22,6 +22,7 @@ TensorBoard a view of it.
 
 from __future__ import annotations
 
+import copy
 import math
 import time
 from dataclasses import asdict, dataclass, field, fields
@@ -36,7 +37,14 @@ from ticket_to_ride.config.device import resolve_device
 from ticket_to_ride.eval import panel
 from ticket_to_ride.rl import checkpoint, nets
 from ticket_to_ride.rl.agent import GreedyPolicy
-from ticket_to_ride.rl.encode import KINDS, PHASES, action_kinds, contract, phase_slice
+from ticket_to_ride.rl.encode import (
+    KINDS,
+    PHASES,
+    action_kinds,
+    contract,
+    field_offset,
+    phase_slice,
+)
 from ticket_to_ride.rl.league import LEARNER, SCRIPTED, League
 from ticket_to_ride.rl.shaping import TicketPotential
 from ticket_to_ride.tracking import Run
@@ -82,9 +90,27 @@ class TrainConfig:
     margin_scale: float = 40.0
     gae_lambda: float = 0.95
     max_grad_norm: float = 1.0
+    #: Regularization toward a "magnet" policy, a frozen copy of the learner refreshed
+    #: every `magnet_every` steps: `kl_coef * KL(pi || magnet)` joins the loss (magnetic
+    #: mirror descent, Sokota et al. 2022; R-NaD's reference policy, Perolat et al. 2022).
+    #: It damps self-play's cycling and entropy collapse. 0: off.
+    kl_coef: float = 0.0
+    magnet_every: int = 20_000_000
+    #: An entropy floor: when positive, the entropy coefficient adapts each update (in log
+    #: space, `entropy_lr` per nat of shortfall, within `entropy_bounds`) to hold mean
+    #: policy entropy near this many nats. 0: the fixed or annealed `entropy`.
+    entropy_target: float = 0.0
+    entropy_lr: float = 0.5
+    entropy_bounds: tuple[float, ...] = (1e-3, 0.1)
     #: Potential-based shaping on ticket progress, return units per point of estimated
     #: ticket settlement (rl/shaping.py; PLAN.md §6.3 scheme B). 0: off.
     ticket_shaping: float = 0.0
+    #: Forced exploration of ticket draws (PLAN.md §11's fix for "never draws extra
+    #: tickets"): with this probability, a learner's main-turn decision with at most
+    #: `forced_draw_trains` trains left becomes a ticket draw the environment makes for it.
+    #: The draw is not trained on as the learner's choice; the keep that follows is. 0: off.
+    forced_ticket_draws: float = 0.0
+    forced_draw_trains: int = 20
     #: Count ticket points in the return: the potential ends at `ticket_shaping` x the
     #: final ticket points instead of 0, so the objective becomes win + that bonus. Not
     #: win-optimal by design -- it trains a ticket-playing style specialist for the league.
@@ -101,6 +127,9 @@ class TrainConfig:
     active_opponents: int = 4
     snapshot_every: int = 10_000_000
     refresh_every: int = 10
+    #: Permanent league members (checkpoints): exploiters, style specialists, earlier
+    #: champions. Drawn with the past snapshots by PFSP; never evicted.
+    population: tuple[str, ...] = ()
     #: How frozen opponents choose: `sample`, or `greedy`. Empty: greedy for the
     #: exploitability probe (the target as it is deployed), sampling for league members.
     frozen_mode: str = ""
@@ -137,7 +166,8 @@ class TrainConfig:
                 raise ValueError(f"bad override {pair!r}: write key=value for a config key")
             current = data[key]
             if isinstance(current, tuple):
-                data[key] = tuple(type(current[0])(v) for v in text.split(",") if v)
+                kind = type(current[0]) if current else str
+                data[key] = tuple(kind(v) for v in text.split(",") if v)
             elif isinstance(current, bool):
                 data[key] = text.lower() in {"1", "true", "yes"}
             else:
@@ -157,6 +187,9 @@ class Progress:
     evals_since_best: int = 0
     last_eval_step: int = 0
     last_snapshot_step: int = 0
+    last_magnet_step: int = 0
+    #: The adaptive entropy coefficient, when `entropy_target` is set (0: not yet set).
+    entropy_coef: float = 0.0
     rating: dict[str, float] = field(default_factory=dict)
 
 
@@ -268,6 +301,10 @@ class Collector:
         self.ticket_draws = np.zeros((n, 2), dtype=np.int64)
         self.kinds = action_kinds(cfg.map)
         self.draw_tickets = KINDS.index("draw_tickets")
+        self.draw_tickets_action = int(np.flatnonzero(self.kinds == self.draw_tickets)[0])
+        self.my_trains = field_offset(cfg.map, "clock", "my_trains")
+        self.forced_draws = 0
+        self.rng = np.random.default_rng(cfg.seed + 2)
         self.trains = int(ttr_rust.board_summary(cfg.map)["trains_per_player"])
         self.potential = (
             TicketPotential(cfg.map, cfg.ticket_shaping) if cfg.ticket_shaping else None
@@ -303,8 +340,27 @@ class Collector:
         for t in range(self.cfg.horizon):
             cur, role = self._observe()
             chosen = self._decide(net, rollout, t, role)
-            self._advance(rollout, t, cur, role, chosen)
+            forced = self._force_ticket_draws(role, chosen)
+            self._advance(rollout, t, cur, (role == LEARNER) & ~forced, chosen)
         self._bootstrap(net, rollout)
+
+    def _force_ticket_draws(self, role: np.ndarray, chosen: np.ndarray) -> np.ndarray:
+        """Late in the game, now and then, the environment draws tickets for the learner:
+        `chosen` is rewritten in place, and the rows returned are not its decisions."""
+        cfg = self.cfg
+        forced = np.zeros(len(role), dtype=bool)
+        if cfg.forced_ticket_draws <= 0:
+            return forced
+        trains = self.obs[:, self.my_trains] * self.trains
+        eligible = (
+            (role == LEARNER)
+            & (self.mask[:, self.draw_tickets_action] == 1)
+            & (trains <= cfg.forced_draw_trains + 1e-3)
+        )
+        forced = eligible & (self.rng.random(len(role)) < cfg.forced_ticket_draws)
+        chosen[forced] = self.draw_tickets_action
+        self.forced_draws += int(forced.sum())
+        return forced
 
     def _observe(self) -> tuple[np.ndarray, np.ndarray]:
         """Every environment's observation and mask; who is to move, and in what role."""
@@ -347,11 +403,11 @@ class Collector:
         return chosen
 
     def _advance(
-        self, rollout: Rollout, t: int, cur: np.ndarray, role: np.ndarray, chosen: np.ndarray
+        self, rollout: Rollout, t: int, cur: np.ndarray, learner: np.ndarray, chosen: np.ndarray
     ) -> None:
-        """Step every environment; settle and replace the games that ended."""
+        """Step every environment; settle and replace the games that ended. `learner`
+        marks the rows that are the learner's own decisions."""
         tick = time.perf_counter()
-        learner = role == LEARNER
         rollout.valid[t] = learner
         rollout.seat[t] = cur
         self.mask_violations += int((self.mask[self.rows, chosen] == 0).sum())
@@ -532,6 +588,16 @@ class Learner:
         kinds = torch.from_numpy(action_kinds(cfg.map)).to(device)
         self.kind_onehot = torch.nn.functional.one_hot(kinds, len(KINDS)).float()
         self.phases = phase_slice(cfg.map)
+        self.entropy_coef = cfg.entropy
+        self.magnet: torch.nn.Module | None = None
+        if cfg.kl_coef > 0:
+            self.refresh_magnet()
+
+    def refresh_magnet(self) -> None:
+        """The learner as it is now becomes the policy the KL term pulls toward."""
+        self.magnet = copy.deepcopy(self.net).eval()
+        for p in self.magnet.parameters():
+            p.requires_grad_(False)
 
     def schedule(self, steps: int) -> tuple[float, float]:
         """`(lr, entropy coefficient)` at `steps`: cosine from start to final."""
@@ -549,6 +615,8 @@ class Learner:
         """`epochs` passes of `minibatches` shuffled slices of the learner's decisions."""
         cfg = self.cfg
         lr, ent_coef = self.schedule(steps)
+        if cfg.entropy_target > 0:
+            ent_coef = self.entropy_coef
         for group in self.optim.param_groups:
             group["lr"] = lr
         batch, stats = self._batch(rollout)
@@ -561,6 +629,12 @@ class Learner:
             for start in range(0, size * cfg.minibatches, size):
                 self._minibatch(batch, order[start : start + size], ent_coef, diag, epoch == 0)
         stats |= diag.summary()
+        if cfg.entropy_target > 0:
+            low, high = cfg.entropy_bounds
+            shortfall = cfg.entropy_target - stats["train/entropy"]
+            self.entropy_coef = float(
+                np.clip(ent_coef * math.exp(cfg.entropy_lr * shortfall), low, high)
+            )
         taken = np.bincount(batch.kinds_taken, minlength=len(KINDS))
         for i, kind in enumerate(KINDS):
             stats[f"actions/{kind}"] = float(taken[i] / max(m, 1))
@@ -614,6 +688,13 @@ class Learner:
         probs = logp_all.exp()
         entropy = -(probs * logp_all).sum(-1)
         loss = pg + cfg.value_coef * v_loss + cfg.margin_coef * m_loss - ent_coef * entropy.mean()
+        kl = torch.zeros((), device=obs.device)
+        if self.magnet is not None:
+            with torch.no_grad():
+                anchor, _, _ = self.magnet(obs, batch.mask[rows])
+            # Masked actions have zero probability, so they contribute nothing.
+            kl = (probs * (logp_all - torch.log_softmax(anchor, -1))).sum(-1).mean()
+            loss = loss + cfg.kl_coef * kl
         self.optim.zero_grad(set_to_none=True)
         loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(
@@ -631,6 +712,7 @@ class Learner:
                         ((ratio - 1) - log_ratio).mean(),
                         ((ratio - 1).abs() > cfg.clip).float().mean(),
                         norm,
+                        kl,
                     ]
                 )
             )
@@ -665,6 +747,7 @@ class Diagnostics:
         "approx_kl",
         "clip_fraction",
         "grad_norm",
+        "kl_magnet",
     )
 
     def __init__(self, device: str) -> None:
@@ -752,6 +835,12 @@ class Trainer:
             self.league.add(first, step=0)
         elif cfg.opponents != "scripted":
             raise ValueError("opponents must be scripted, league or frozen:<checkpoint>")
+        if cfg.population and cfg.opponents != "league":
+            raise ValueError("a population needs opponents=league")
+        # New permanent members join on a resume too, which is how a league loop grows it.
+        for path in cfg.population:
+            if path not in self.league.permanent_paths():
+                self.league.add(path, 0, label=Path(path).stem, permanent=True)
         if cfg.ticket_bonus and (cfg.opponents != "scripted" or not cfg.ticket_shaping):
             raise ValueError("ticket_bonus needs ticket_shaping > 0 and scripted opponents")
         self.league.refresh()
@@ -794,6 +883,11 @@ class Trainer:
         self.net.load_state_dict(payload["model"])
         self.learner.optim.load_state_dict(payload["optimizer"])
         self.progress = Progress(**payload["progress"])
+        if self.progress.entropy_coef > 0:
+            self.learner.entropy_coef = self.progress.entropy_coef
+        if self.learner.magnet is not None:
+            # The magnet is not saved; the restored learner is the nearest reference.
+            self.learner.refresh_magnet()
         self.league.load_state_dict(payload["league"])
         self.rng.bit_generator.state = payload["rng"]["numpy"]
         # Seeds every device's generator; MPS's state is not saved, and L2 (statistical)
@@ -916,11 +1010,13 @@ class Trainer:
                 "time/us_update": 1e6 * (updated - collected) / samples,
                 "time/minutes": self.elapsed() / 60,
                 "policy/mask_violations": float(self.collector.mask_violations),
+                "explore/forced_ticket_draws": float(self.collector.forced_draws),
                 "progress/games": float(p.games),
                 "progress/updates": float(p.updates),
             }
             for key in timing:
                 timing[key] = 0.0
+            self.collector.forced_draws = 0
             stats |= self.league.metrics()
             self.run.log("update", p.steps, stats)
             games = self.collector.games.metrics()
@@ -933,32 +1029,7 @@ class Trainer:
                     "leaked past its legal mask"
                 )
 
-            if cfg.opponents == "league":
-                if p.steps - p.last_snapshot_step >= cfg.snapshot_every:
-                    self.snapshot()
-                if p.updates % cfg.refresh_every == 0:
-                    self.league.refresh()
-                self.league.release({int(r) for r in self.collector.roles.ravel() if r > 0})
-            if cfg.eval_every and p.steps - p.last_eval_step >= cfg.eval_every:
-                metrics = self.evaluate()
-                print(
-                    f"{p.steps:>12,} steps  {self.elapsed() / 60:6.1f} min  "
-                    f"elo {metrics['eval/elo']:.0f} [{metrics['eval/elo_lo']:.0f}, "
-                    f"{metrics['eval/elo_hi']:.0f}]  "
-                    + "  ".join(
-                        f"{key.split('/')[1][3:]} {value:.3f}"
-                        for key, value in metrics.items()
-                        if key.startswith("eval/vs_") and key.endswith("/score")
-                    )
-                    + f"  {stats['time/steps_per_second']:,.0f} steps/s",
-                    flush=True,
-                )
-            if time.perf_counter() - self.last_checkpoint >= cfg.checkpoint_minutes * 60:
-                self._save(self.run.checkpoints / f"step_{p.steps:012d}.pt")
-                self.last_checkpoint = time.perf_counter()
-            if p.updates % 20 == 0:
-                self._finalize_progress()
-                self._save(self.run.checkpoints / "latest.pt")
+            self._housekeeping(stats)
 
         if cfg.eval_every and p.last_eval_step != p.steps:
             self.evaluate()
@@ -967,6 +1038,40 @@ class Trainer:
         self._save(self.run.checkpoints / f"step_{p.steps:012d}.pt")
         self.run.log("end", p.steps, {"reason": reason, "time/minutes": self.elapsed() / 60})
         return reason
+
+    def _housekeeping(self, stats: dict[str, float]) -> None:
+        """After each update: the magnet, the league's pool, evaluation, checkpoints."""
+        cfg, p = self.cfg, self.progress
+        p.entropy_coef = self.learner.entropy_coef
+        if self.learner.magnet is not None and p.steps - p.last_magnet_step >= cfg.magnet_every:
+            self.learner.refresh_magnet()
+            p.last_magnet_step = p.steps
+        if cfg.opponents == "league":
+            if p.steps - p.last_snapshot_step >= cfg.snapshot_every:
+                self.snapshot()
+            if p.updates % cfg.refresh_every == 0:
+                self.league.refresh()
+            self.league.release({int(r) for r in self.collector.roles.ravel() if r > 0})
+        if cfg.eval_every and p.steps - p.last_eval_step >= cfg.eval_every:
+            metrics = self.evaluate()
+            print(
+                f"{p.steps:>12,} steps  {self.elapsed() / 60:6.1f} min  "
+                f"elo {metrics['eval/elo']:.0f} [{metrics['eval/elo_lo']:.0f}, "
+                f"{metrics['eval/elo_hi']:.0f}]  "
+                + "  ".join(
+                    f"{key.split('/')[1][3:]} {value:.3f}"
+                    for key, value in metrics.items()
+                    if key.startswith("eval/vs_") and key.endswith("/score")
+                )
+                + f"  {stats['time/steps_per_second']:,.0f} steps/s",
+                flush=True,
+            )
+        if time.perf_counter() - self.last_checkpoint >= cfg.checkpoint_minutes * 60:
+            self._save(self.run.checkpoints / f"step_{p.steps:012d}.pt")
+            self.last_checkpoint = time.perf_counter()
+        if p.updates % 20 == 0:
+            self._finalize_progress()
+            self._save(self.run.checkpoints / "latest.pt")
 
     def _finalize_progress(self) -> None:
         now = time.perf_counter()

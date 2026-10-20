@@ -136,3 +136,14 @@ def ticket_fields(map_name: str) -> TicketFields:
                 max_points=float(max(points for _, _, points in data["tickets"])),
             )
     raise LookupError("the observation has no tickets block")
+
+
+@cache
+def field_offset(map_name: str, block_name: str, field_name: str) -> int:
+    """The absolute observation index of a single-slot block's field."""
+    for block, _count, _stride, offset, fields in ttr_rust.obs_spec(map_name):
+        if block == block_name:
+            for name, field_at, _width, _kind, _doc in fields:
+                if name == field_name:
+                    return offset + field_at
+    raise LookupError(f"the observation has no {block_name}.{field_name}")
