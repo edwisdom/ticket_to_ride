@@ -1,0 +1,118 @@
+"""`ttr train` and `ttr panel`: PPO training (Phase 6) and a checkpoint's panel rating.
+
+torch is imported inside the commands, never at module level, so `ttr --help` stays instant
+and everything else works without the `rl` extra.
+
+    ttr train --name scripted --opponents scripted
+    ttr train --name league --opponents league --init runs/<run>/checkpoints/best.pt
+    ttr train --name probe --opponents frozen:runs/<run>/checkpoints/best.pt --steps 30000000
+    ttr train --resume runs/<run>
+    ttr panel runs/<run>/checkpoints/best.pt --blocks 1000
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+import typer
+from rich.console import Console
+from rich.table import Table
+
+
+def train_command(
+    name: Annotated[str | None, typer.Option("--name", help="Names the run directory.")] = None,
+    opponents: Annotated[
+        str | None,
+        typer.Option("--opponents", help="scripted, league, or frozen:<checkpoint>."),
+    ] = None,
+    init: Annotated[
+        str | None, typer.Option("--init", help="Start from a checkpoint's weights.")
+    ] = None,
+    steps: Annotated[
+        int | None, typer.Option("--steps", help="Learner steps; 0 = no limit.")
+    ] = None,
+    minutes: Annotated[float | None, typer.Option("--minutes", help="0 = no limit.")] = None,
+    device: Annotated[str | None, typer.Option("--device", help="auto, cuda, mps or cpu.")] = None,
+    config: Annotated[
+        str | None, typer.Option("--config", help="A JSON file of config keys.")
+    ] = None,
+    overrides: Annotated[
+        list[str] | None, typer.Option("--set", help="key=value for any config key; repeatable.")
+    ] = None,
+    resume: Annotated[
+        str | None, typer.Option("--resume", help="A run directory to continue.")
+    ] = None,
+) -> None:
+    """Train a PPO agent; every number goes to the run directory's metrics.jsonl.
+
+    `touch <run>/STOP` ends a run cleanly, with a last evaluation and checkpoint.
+    """
+    from ticket_to_ride.rl.ppo import TrainConfig, train  # noqa: PLC0415 -- torch, lazily
+    from ticket_to_ride.tracking import Run  # noqa: PLC0415
+
+    if resume:
+        cfg = TrainConfig.from_dict(Run.open(resume).config())
+    elif config:
+        cfg = TrainConfig.from_dict(json.loads(Path(config).read_text(encoding="utf-8")))
+    else:
+        cfg = TrainConfig()
+    flags = {
+        "name": name,
+        "opponents": opponents,
+        "init": init,
+        "steps": steps,
+        "minutes": minutes,
+        "device": device,
+    }
+    pairs = [f"{k}={v}" for k, v in flags.items() if v is not None] + list(overrides or [])
+    train(cfg.with_overrides(pairs), resume=resume)
+
+
+def panel_command(
+    checkpoint: Annotated[str, typer.Argument(help="A checkpoint written by `ttr train`.")],
+    blocks: Annotated[int, typer.Option("--blocks", help="Seed blocks per opponent.")] = 1000,
+    seed_root: Annotated[
+        int, typer.Option("--seed-root", help="Block seeds are seed-root + i.")
+    ] = 2_000_000_000,
+    panel_blocks: Annotated[
+        int, typer.Option("--panel-blocks", help="Blocks of the panel's own round robin.")
+    ] = 5000,
+    against: Annotated[
+        str, typer.Option("--panel", help="Comma-separated tiers; must include h3.")
+    ] = "h3,h5,h6",
+) -> None:
+    """Rate a checkpoint against a panel of heuristics, both seatings of every block.
+
+    Nothing is recorded: `ttr arena --agents h3,...,ppo:<checkpoint>` puts a learned agent
+    on the leaderboard.
+    """
+    from ticket_to_ride.eval.panel import evaluate  # noqa: PLC0415
+    from ticket_to_ride.rl.agent import load_policy  # noqa: PLC0415 -- torch, lazily
+
+    policy, payload = load_policy(checkpoint)
+    result = evaluate(
+        policy,
+        payload["contract"]["map_name"],
+        panel=[t.strip() for t in against.split(",") if t.strip()],
+        seed_root=seed_root,
+        blocks=blocks,
+        panel_blocks=panel_blocks,
+    )
+    console = Console()
+    table = Table(title=f"{checkpoint}: {result.elo:.0f} [{result.lo:.0f}, {result.hi:.0f}]")
+    for column in ("opponent", "score", "95% CI", "win rate", "margin", "games"):
+        table.add_column(column, justify="right")
+    for v in result.versus:
+        table.add_row(
+            v.opponent,
+            f"{v.score:.3f}",
+            f"[{v.lo:.3f}, {v.hi:.3f}]",
+            f"{v.win_rate:.3f}",
+            f"{v.margin:+.1f}",
+            str(v.games),
+        )
+    console.print(table)
+    panel = ", ".join(f"{k} {v:.0f}" for k, v in result.panel_elo.items())
+    console.print(f"panel ratings in the same fit: {panel}; {result.seconds:.1f} s of play")

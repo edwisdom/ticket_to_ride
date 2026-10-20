@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import subprocess
 import sys
 from contextlib import closing
 from pathlib import Path
@@ -31,8 +32,14 @@ runner = CliRunner()
 def test_help_lists_every_command() -> None:
     result = runner.invoke(app, ["--help"])
     assert result.exit_code == 0
-    for command in ("version", "map", "bench", "arena", "leaderboard", "cloud"):
+    for command in ("version", "map", "bench", "arena", "leaderboard", "cloud", "train", "panel"):
         assert command in result.stdout
+
+
+def test_the_cli_loads_without_importing_torch() -> None:
+    """`ttr train` and `ttr panel` import torch when they run, not when `ttr` loads."""
+    code = "import sys, ticket_to_ride.cli.app; sys.exit('torch' in sys.modules)"
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
 
 
 def test_version_still_works_as_a_subcommand() -> None:

@@ -61,7 +61,8 @@ class Run:
     def __init__(self, path: Path) -> None:
         self.path = path
         self.checkpoints = path / "checkpoints"
-        self._metrics = (path / "metrics.jsonl").open("a", encoding="utf-8")
+        # Opened on the first record, so reading a run's config holds no file open.
+        self._metrics: Any = None
         self._tb: Any = None
 
     @classmethod
@@ -123,6 +124,8 @@ class Run:
     def log(self, kind: str, step: int, metrics: dict[str, Any]) -> None:
         """One record: a JSONL line, and every finite number to TensorBoard under `step`."""
         line = {"kind": kind, "step": step, "utc": round(time.time(), 3), **metrics}
+        if self._metrics is None:
+            self._metrics = (self.path / "metrics.jsonl").open("a", encoding="utf-8")
         self._metrics.write(json.dumps(line, default=_plain) + "\n")
         self._metrics.flush()
         writer = self._writer()
@@ -146,7 +149,9 @@ class Run:
         return self._tb or None
 
     def close(self) -> None:
-        self._metrics.close()
+        if self._metrics is not None:
+            self._metrics.close()
+            self._metrics = None
         if self._tb:
             self._tb.close()
 

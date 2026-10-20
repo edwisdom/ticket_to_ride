@@ -7,9 +7,10 @@ store, on the web server and on a leaderboard row:
 * `h3@configs/agents/h3_v2.toml` -- a tier with parameter overrides, a `[params]` table or
   a bare one. A tuned agent is a *different spec*, never an edit to the anchor's constants:
   `h3` stays the anchor of the rating scale and `h3@...` is a new competitor rated against it;
-* `ppo:runs/x/best.pt` -- reserved for Phase 6's learned agents. Parsed now so the seam
-  exists; building one imports torch lazily, so nothing that only needs heuristics (the
-  arena, the web server, `ttr --help`) ever pays for it (PLAN.md §2, boundary 3).
+* `ppo:runs/x/checkpoints/best.pt` -- a learned agent (Phase 6): a checkpoint written by
+  `ttr train`, played greedily on the CPU. Building one imports torch lazily, so nothing
+  that only needs heuristics (the arena, the web server, `ttr --help`) ever pays for it
+  (PLAN.md §2, boundary 3). A checkpoint plays the board it was trained on.
 
 An agent's identity is what it plays, not what it is called: `(family, params_hash,
 behaviour_hash, checkpoint)`, the key of the results store (`eval/store.py`). So one bot is
@@ -20,6 +21,7 @@ leaderboard.
 from __future__ import annotations
 
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
@@ -27,6 +29,7 @@ from typing import Any, Protocol
 
 import ttr_rust
 
+from ticket_to_ride.eval.lockstep import Player
 from ticket_to_ride.eval.store import AgentRow
 
 #: Tiers `ttr_rust` knows, weakest first. Rust's list is the only one.
@@ -39,7 +42,7 @@ ALIASES = {"random": "h0"}
 #: `ttr_rust.behaviour_hash`, not by this string.
 ANCHOR_FAMILY = "h3"
 
-#: Phase 6's learned agents: `ppo:<checkpoint>`.
+#: Learned agents: `ppo:<checkpoint>`.
 LEARNED = "ppo"
 
 #: What each tier is, in a sentence, for anyone choosing an opponent.
@@ -63,16 +66,51 @@ DESCRIPTIONS = {
 }
 
 
+class Considered(Protocol):
+    """One candidate in an explanation (`ttr_rust.Candidate`'s shape)."""
+
+    @property
+    def action(self) -> int: ...
+    @property
+    def total(self) -> float: ...
+    @property
+    def rule(self) -> str | None: ...
+    @property
+    def terms(self) -> list[tuple[str, float]]: ...
+    @property
+    def facts(self) -> list[tuple[str, float]]: ...
+
+
+class Explained(Protocol):
+    """One decision, explained (`ttr_rust.Explanation`'s shape)."""
+
+    @property
+    def tier(self) -> str: ...
+    @property
+    def seat(self) -> int: ...
+    @property
+    def phase(self) -> str: ...
+    @property
+    def chosen(self) -> int: ...
+    @property
+    def rule(self) -> str | None: ...
+    @property
+    def context(self) -> list[tuple[str, float]]: ...
+    @property
+    def candidates(self) -> Sequence[Considered]: ...
+
+
 class Bot(Protocol):
     """What the web server needs of an agent: decide, and say why.
 
-    `ttr_rust.Heuristic` is one. A learned agent will be another, its `explain` carrying
-    policy probabilities and a value estimate in the same slot (PLAN.md §14.2).
+    `ttr_rust.Heuristic` is one. A learned agent (`rl/agent.py`) is another, its `explain`
+    carrying policy probabilities and the value heads' reading in the same slots (PLAN.md
+    §14.2).
     """
 
     def begin_game(self, seat: int, game_id: int) -> None: ...
     def act(self, state: ttr_rust.State) -> int: ...
-    def explain(self, state: ttr_rust.State, top_k: int = 8) -> ttr_rust.Explanation: ...
+    def explain(self, state: ttr_rust.State, top_k: int = 8) -> Explained: ...
 
 
 @dataclass(frozen=True)
@@ -107,10 +145,30 @@ class AgentSpec:
         text = DESCRIPTIONS.get(self.family, "")
         return f"{text} With tuned parameters." if self.overrides and text else text
 
+    @property
+    def learned(self) -> bool:
+        return self.family == LEARNED
+
+    @property
+    def maps(self) -> tuple[str, ...] | None:
+        """The boards this agent plays; `None` for every board. A checkpoint plays the one
+        it was trained on."""
+        if not self.learned:
+            return None
+        return (_learned_facts(*_file_key(self.checkpoint))[2],)
+
     def identity(self) -> AgentRow:
-        """The content address: what it plays, not where it came from."""
-        if self.family == LEARNED:
-            raise _not_yet(self)
+        """The content address: what it plays, not where it came from.
+
+        For a learned agent, its weights (`params_hash`) and the moves it makes in a fixed
+        set of probe games (`behaviour_hash`), so the same weights at two paths are one
+        player and an overwritten `best.pt` is a new one.
+        """
+        if self.learned:
+            params, behaviour, _ = _learned_facts(*_file_key(self.checkpoint))
+            return AgentRow(
+                spec=self.text, family=self.family, params_hash=params, behaviour_hash=behaviour
+            )
         overrides = self.overrides or None
         return AgentRow(
             spec=self.text,
@@ -121,9 +179,27 @@ class AgentSpec:
 
     def build(self) -> Bot:
         """A fresh agent, ready for `begin_game`."""
-        if self.family == LEARNED:
-            return _load_learned(self)
+        if self.learned:
+            path = _checkpoint(self)
+            from ticket_to_ride.rl.agent import LearnedAgent  # noqa: PLC0415 -- torch, lazily
+
+            return LearnedAgent(path)
         return ttr_rust.Heuristic(self.family, self.overrides or None, self.seed)
+
+    def player(self) -> Player:
+        """What `eval/lockstep.py` seats: a tier name, which `VecEnv` plays inside Rust at
+        its default constants and agent seed 0, or a learned agent's batched policy."""
+        if self.learned:
+            path = _checkpoint(self)
+            from ticket_to_ride.rl.agent import load_policy  # noqa: PLC0415 -- torch, lazily
+
+            return load_policy(path)[0]
+        if self.overrides or self.seed:
+            raise ValueError(
+                f"{self.text}: a match with a learned agent seats heuristics at their default "
+                "constants and agent seed 0; play tuned heuristics in a heuristic-only lineup"
+            )
+        return self.family
 
 
 def parse_spec(text: str, seed: int = 0) -> AgentSpec:
@@ -158,14 +234,28 @@ def _behaviour_hash(family: str, overrides: tuple[tuple[str, Any], ...]) -> str:
     return ttr_rust.behaviour_hash(family, dict(overrides) or None)
 
 
-def _load_learned(spec: AgentSpec) -> Bot:
-    """Phase 6. torch is imported here and nowhere above, so loading the registry -- and
-    everything that only plays heuristics -- never imports it."""
-    raise _not_yet(spec)
+def _checkpoint(spec: AgentSpec) -> str:
+    assert spec.checkpoint is not None
+    if not Path(spec.checkpoint).is_file():
+        raise FileNotFoundError(f"{spec.text}: no checkpoint at {spec.checkpoint}")
+    return spec.checkpoint
 
 
-def _not_yet(spec: AgentSpec) -> NotImplementedError:
-    return NotImplementedError(
-        f"{spec.text}: learned agents arrive in Phase 6; this build plays the heuristics "
-        f"{', '.join(TIERS)}"
-    )
+def _file_key(path: str | None) -> tuple[str, int, int]:
+    """A checkpoint file as a cache key: rewriting it in place is a new key."""
+    assert path is not None
+    resolved = Path(path).resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"no checkpoint at {path}")
+    stat = resolved.stat()
+    return str(resolved), stat.st_mtime_ns, stat.st_size
+
+
+@cache
+def _learned_facts(path: str, mtime_ns: int, size: int) -> tuple[str, str, str]:  # noqa: ARG001 -- cache key
+    """`(params_hash, behaviour_hash, map)` of a checkpoint. torch is imported here and
+    nowhere above, so loading the registry -- and everything that only plays heuristics --
+    never imports it."""
+    from ticket_to_ride.rl.agent import fingerprint  # noqa: PLC0415 -- torch, lazily
+
+    return fingerprint(path)

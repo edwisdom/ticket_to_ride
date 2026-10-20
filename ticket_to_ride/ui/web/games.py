@@ -208,11 +208,15 @@ class GameService:
 
     # -- creating and loading -------------------------------------------
 
-    def opponent(self, text: str) -> AgentSpec:
+    def opponent(self, text: str, map_name: str) -> AgentSpec:
         spec = self.opponents.get(text)
         if spec is None:
             raise GameError(
                 "not_found", f"no agent {text!r} here; GET /api/agents lists them", status=404
+            )
+        if spec.maps is not None and map_name not in spec.maps:
+            raise GameError(
+                "bad_message", f"{spec.name} plays only {', '.join(spec.maps)}, not {map_name}"
             )
         return spec
 
@@ -221,7 +225,9 @@ class GameService:
         if isinstance(request, p.NewPlayGame):
             players = self._play_seats(request)
         else:
-            players = [self._bot_player(self.opponent(text)) for text in request.agents]
+            players = [
+                self._bot_player(self.opponent(text, request.map)) for text in request.agents
+            ]
         game = ttr_rust.Game(request.map, N_PLAYERS)
         row = GameRow(
             game_id=secrets.token_hex(8),
@@ -247,7 +253,7 @@ class GameService:
         human = self.store.player(request.player_id)
         if human is None or human.kind != "human":
             raise GameError("not_found", f"no player {request.player_id!r}", status=404)
-        bot = self._bot_player(self.opponent(request.opponent))
+        bot = self._bot_player(self.opponent(request.opponent, request.map))
         if request.rated and request.seat is not None:
             raise GameError(
                 "bad_message", "a rated game seats you at random: first-player advantage is real"

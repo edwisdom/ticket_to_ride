@@ -52,6 +52,8 @@ TERMS = {
     "face-up colour it holds most of, then the deck.",
     "cards_held": "H1: cards of this colour already in hand.",
     "route_cars": "H1: train cars the kept tickets' routes need.",
+    "policy": "A learned agent: the probability its policy gives this move. It plays the "
+    "most probable one.",
 }
 
 #: Inputs behind the terms, each in its own unit.
@@ -78,6 +80,7 @@ FACTS = {
     "mean_ticket_points": "The average value of the tickets still in the deck.",
     "ticket_points": "Points riding on the tickets this keep holds.",
     "added_cars": "Train cars this keep adds to the plan.",
+    "logit": "A learned agent: the policy's raw score for this move, before the softmax.",
 }
 
 #: Quantities of the whole decision.
@@ -98,6 +101,9 @@ CONTEXT = {
     "claim is worth only the points it scores now.",
     "tickets_done": "H5: every held ticket is done, so its trains are worth only the points "
     "they score and claims are not charged for them.",
+    "win_probability": "A learned agent: its value head's estimate of its chance to win from here.",
+    "expected_margin": "A learned agent: its margin head's estimate of the final score "
+    "difference, in points (positive: ahead).",
 }
 
 #: Rules that rank a candidate.

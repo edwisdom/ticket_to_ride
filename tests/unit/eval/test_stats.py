@@ -17,6 +17,7 @@ from ticket_to_ride.eval.stats import (
     ELO_SCALE,
     block_pair_matrix,
     bootstrap_elo,
+    bootstrap_mean,
     bradley_terry,
     cycle_fraction,
     elo_to_score,
@@ -315,3 +316,15 @@ def test_identical_block_scores_do_not_manufacture_certainty() -> None:
 def test_elo_and_score_agree_at_the_scale_constant() -> None:
     assert elo_to_score(0.0) == pytest.approx(0.5)
     assert elo_to_score(ELO_SCALE) == pytest.approx(10.0 / 11.0)
+
+
+def test_bootstrap_mean_resamples_blocks_and_brackets_the_mean() -> None:
+    assert bootstrap_mean(np.full(30, 0.75)) == (0.75, 0.75, 0.75)
+    scores = np.random.default_rng(4).choice([0.0, 0.5, 1.0], size=400)
+    mean, lo, hi = bootstrap_mean(scores, resamples=500)
+    assert lo < mean < hi
+    # About two standard errors either side, as a percentile interval should be.
+    se = scores.std() / np.sqrt(scores.size)
+    assert hi - lo == pytest.approx(4 * se, rel=0.2)
+    assert all(np.isnan(bootstrap_mean(np.array([]))))
+    assert np.isnan(bootstrap_mean(scores, resamples=0)[1])

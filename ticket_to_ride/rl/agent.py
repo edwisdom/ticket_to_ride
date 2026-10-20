@@ -11,6 +11,8 @@ an accelerator's dispatch anyway).
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,8 +23,14 @@ import torch
 import ttr_rust
 from torch import nn
 
+from ticket_to_ride.eval.lockstep import play_lineup
 from ticket_to_ride.rl import checkpoint, nets
 from ticket_to_ride.rl.encode import Contract
+
+#: The behaviour probe: this many seed blocks against H3, both seatings, from this root.
+#: Fixed forever -- changing either re-addresses every learned agent in every store.
+PROBE_BLOCKS = 4
+PROBE_SEED_ROOT = 7_000_000
 
 
 class GreedyPolicy:
@@ -45,6 +53,31 @@ def load_policy(path: str | Path, device: str = "cpu") -> tuple[GreedyPolicy, di
     """A checkpoint's greedy policy, and the checkpoint itself."""
     payload = checkpoint.load(path)
     return GreedyPolicy(checkpoint.model(payload, device), device), payload
+
+
+def fingerprint(path: str | Path) -> tuple[str, str, str]:
+    """`(params_hash, behaviour_hash, map)` for a checkpoint: its content address.
+
+    `params_hash` is blake2b-128 over the architecture and the weights. `behaviour_hash`
+    is over what it plays -- the final state of each probe game against H3 -- which also
+    moves if the encoder or the inference code changes under unchanged weights, exactly
+    as a heuristic's behaviour hash moves with its code (`ttr_rust.behaviour_hash`).
+    """
+    policy, payload = load_policy(path)
+    params = hashlib.blake2b(digest_size=16)
+    params.update(json.dumps(payload["arch"], sort_keys=True).encode())
+    for name in sorted(payload["model"]):
+        params.update(name.encode())
+        params.update(payload["model"][name].float().numpy().tobytes())
+    map_name = payload["contract"]["map_name"]
+    played = play_lineup(
+        map_name, 2, [policy, "h3"], seed_root=PROBE_SEED_ROOT, blocks=PROBE_BLOCKS
+    )
+    games = sorted(
+        zip(played.block_seed.tolist(), played.rotation.tolist(), played.final_hash, strict=True)
+    )
+    behaviour = hashlib.blake2b(json.dumps(games).encode(), digest_size=8).hexdigest()
+    return params.hexdigest(), behaviour, map_name
 
 
 @dataclass(frozen=True)

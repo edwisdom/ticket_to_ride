@@ -1,9 +1,6 @@
 """PPO on Ticket to Ride (Phase 6.0): masked categorical policy, per-seat GAE, one process.
 
-    uv run ttr train --name scripted --opponents scripted
-    uv run ttr train --name league --opponents league --init runs/<run>/checkpoints/best.pt
-    uv run ttr train --name probe --opponents frozen:runs/<run>/checkpoints/best.pt --steps 30000000
-    uv run ttr train --resume runs/<run>
+`ttr train` runs it (`cli/cmd_train.py`).
 
 The loop (PLAN.md §7.1, §9): every step, Rust observes every environment and Python runs
 the learner's network once over the batch; scripted opponents move inside Rust between
@@ -25,8 +22,6 @@ TensorBoard a view of it.
 
 from __future__ import annotations
 
-import argparse
-import json
 import math
 import time
 from dataclasses import asdict, dataclass, field, fields
@@ -106,6 +101,9 @@ class TrainConfig:
     eval_panel: tuple[str, ...] = ("h3", "h5", "h6")
     eval_seed_root: int = 1_000_000_000
     panel_blocks: int = 2000
+    #: Checkpoints every evaluation also plays head to head (both greedy). The probe's
+    #: target and the league's `init` are added automatically.
+    eval_against: tuple[str, ...] = ()
     # -- checkpoints
     checkpoint_minutes: float = 15.0
 
@@ -719,6 +717,7 @@ class Trainer:
         self.rollout = Rollout(cfg, self.env, self.device)
         self.started = time.perf_counter()
         self.last_checkpoint = time.perf_counter()
+        self._reference_policies: list[tuple[str, GreedyPolicy]] | None = None
 
     # -- checkpoints -----------------------------------------------------
 
@@ -784,24 +783,24 @@ class Trainer:
             panel_blocks=self.cfg.panel_blocks,
         )
         metrics = result.metrics() | {"time/minutes": self.elapsed() / 60}
-        if self.cfg.opponents.startswith("frozen:"):
-            # The exploitability probe's number: the learner against its target, both
-            # greedy, on the panel's decks.
-            target = self.league.pool[0]
+        # Fixed references, head to head on the panel's decks: the exploitability probe's
+        # target (its number), and the league's starting point (the pool-overfit alarm
+        # compares this against the panel rating).
+        for label, reference in self._references():
             v = panel.head_to_head(
                 GreedyPolicy(self.net, self.device),
-                GreedyPolicy(self.league.net(target.uid), self.device),
-                "target",
+                reference,
+                label,
                 self.cfg.map,
                 seed_root=self.cfg.eval_seed_root,
                 blocks=self.cfg.eval_blocks,
             )
             metrics |= {
-                "eval/vs_target/score": v.score,
-                "eval/vs_target/score_lo": v.lo,
-                "eval/vs_target/score_hi": v.hi,
-                "eval/vs_target/win": v.win_rate,
-                "eval/vs_target/margin": v.margin,
+                f"eval/vs_{label}/score": v.score,
+                f"eval/vs_{label}/score_lo": v.lo,
+                f"eval/vs_{label}/score_hi": v.hi,
+                f"eval/vs_{label}/win": v.win_rate,
+                f"eval/vs_{label}/margin": v.margin,
             }
         self.net.train()
         p = self.progress
@@ -816,6 +815,24 @@ class Trainer:
         metrics["eval/best_elo"] = p.best_elo
         self.run.log("eval", p.steps, metrics)
         return metrics
+
+    def _references(self) -> list[tuple[str, GreedyPolicy]]:
+        if self._reference_policies is None:
+            cfg = self.cfg
+            paths: list[tuple[str, str]] = []
+            if cfg.opponents.startswith("frozen:"):
+                paths.append(("target", cfg.opponents.partition(":")[2]))
+            if cfg.opponents == "league" and cfg.init:
+                paths.append(("init", cfg.init))
+            paths += [(Path(path).stem, path) for path in cfg.eval_against]
+            self._reference_policies = [
+                (
+                    label,
+                    GreedyPolicy(checkpoint.model(checkpoint.load(path), self.device), self.device),
+                )
+                for label, path in paths
+            ]
+        return self._reference_policies
 
     def snapshot(self) -> None:
         """League mode: the current weights join the pool of past opponents."""
@@ -883,9 +900,9 @@ class Trainer:
                     f"elo {metrics['eval/elo']:.0f} [{metrics['eval/elo_lo']:.0f}, "
                     f"{metrics['eval/elo_hi']:.0f}]  "
                     + "  ".join(
-                        f"{t} {metrics[f'eval/vs_{t}/score']:.3f}"
-                        for t in (*cfg.eval_panel, "target")
-                        if f"eval/vs_{t}/score" in metrics
+                        f"{key.split('/')[1][3:]} {value:.3f}"
+                        for key, value in metrics.items()
+                        if key.startswith("eval/vs_") and key.endswith("/score")
                     )
                     + f"  {stats['time/steps_per_second']:,.0f} steps/s",
                     flush=True,
@@ -934,22 +951,3 @@ def train(cfg: TrainConfig, *, resume: str | None = None, root: Path | None = No
         run.close()
     print(f"stopped ({reason}) after {trainer.progress.steps:,} steps: {run.path}")
     return run.path
-
-
-def main(argv: list[str] | None = None) -> None:
-    parser = argparse.ArgumentParser(description="PPO on Ticket to Ride (Phase 6.0)")
-    parser.add_argument("--resume", help="a run directory to continue")
-    parser.add_argument("--config", help="a JSON file of config keys")
-    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
-    args = parser.parse_args(argv)
-    if args.resume:
-        cfg = TrainConfig.from_dict(Run.open(args.resume).config())
-    elif args.config:
-        cfg = TrainConfig.from_dict(json.loads(Path(args.config).read_text(encoding="utf-8")))
-    else:
-        cfg = TrainConfig()
-    train(cfg.with_overrides(args.set), resume=args.resume)
-
-
-if __name__ == "__main__":
-    main()

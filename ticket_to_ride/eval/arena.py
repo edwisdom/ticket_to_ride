@@ -1,8 +1,9 @@
 """Running matches and putting the results in the store.
 
-Thin on purpose. Every game is played inside Rust (`ttr_rust.run_arena`), every statistic
-lives in `stats.py`, every write lives in `store.py`, and every agent spec is parsed by
-`agents/registry.py`; this module schedules and translates.
+Thin on purpose. Every game is played inside Rust -- `ttr_rust.run_arena` for heuristics,
+`lockstep.py`'s batched `VecEnv`s when a learned agent sits in the lineup -- every
+statistic lives in `stats.py`, every write lives in `store.py`, and every agent spec is
+parsed by `agents/registry.py`; this module schedules and translates.
 """
 
 from __future__ import annotations
@@ -10,10 +11,13 @@ from __future__ import annotations
 import subprocess
 from dataclasses import dataclass
 from itertools import combinations
+from typing import Any
 
+import numpy as np
 import ttr_rust
 
 from ticket_to_ride.agents.registry import AgentSpec
+from ticket_to_ride.eval.lockstep import SEAT_FIELDS, play_lineup
 from ticket_to_ride.eval.store import MatchRow, Store
 
 
@@ -84,9 +88,55 @@ def run_match(
         if index not in ids:
             ids[index] = store.agent_id(specs[index].identity())
 
+    local = list(lineup)
+    if any(specs[i].learned for i in local):
+        game_rows, columns, seconds = _lockstep(
+            map_name, n_players, specs, local, ids, seed_root=seed_root, blocks=blocks
+        )
+    else:
+        game_rows, columns, seconds = _in_rust(
+            map_name,
+            n_players,
+            specs,
+            local,
+            ids,
+            seed_root=seed_root,
+            blocks=blocks,
+            threads=threads,
+        )
+
+    match = MatchRow(
+        config_id=config_id,
+        seed_root=seed_root,
+        n_blocks=blocks,
+        lineup=",".join(specs[i].text for i in local),
+        seconds=seconds,
+        git_sha=git_sha(),
+        ttr_version=_version(),
+    )
+    match_id = store.record_match(match, game_rows, zip(*columns, strict=True))
+    return MatchSummary(lineup, match_id, len(game_rows), seconds)
+
+
+#: `(block_seed, rotation, turns, final_hash_hex)` per game, the seat columns in the
+#: store's order, and seconds.
+type Tables = tuple[list[tuple[int, int, int, str]], list[list[Any]], float]
+
+
+def _in_rust(
+    map_name: str,
+    n_players: int,
+    specs: list[AgentSpec],
+    local: list[int],
+    ids: dict[int, int],
+    *,
+    seed_root: int,
+    blocks: int,
+    threads: int,
+) -> Tables:
+    """A heuristic-only lineup, every game inside `ttr_rust.run_arena`."""
     # Only the agents in this lineup are handed to Rust, so the returned `agent` column
     # indexes *this* list; `local` maps it back to the caller's numbering.
-    local = list(lineup)
     payload = [(specs[i].family, specs[i].overrides or None, specs[i].seed) for i in local]
     games, seats = ttr_rust.run_arena(
         map_name,
@@ -97,16 +147,6 @@ def run_match(
         blocks,
         threads,
     )
-
-    match = MatchRow(
-        config_id=config_id,
-        seed_root=seed_root,
-        n_blocks=blocks,
-        lineup=",".join(specs[i].text for i in local),
-        seconds=games.seconds,
-        git_sha=git_sha(),
-        ttr_version=_version(),
-    )
     # `final_hash` goes in as hex: SQLite INTEGER is signed 64-bit and a u64 state hash
     # above 2^63 raises OverflowError on insert. See the schema comment.
     game_rows = [
@@ -115,34 +155,43 @@ def run_match(
             games.block_seed, games.rotation, games.turns, games.final_hash, strict=True
         )
     ]
-    columns = (
-        seats.game,
-        seats.seat,
+    columns = [
+        list(seats.game),
+        list(seats.seat),
         [ids[local[a]] for a in seats.agent],
-        seats.score,
-        seats.ret,
-        seats.rank,
-        seats.won,
-        seats.tickets_kept,
-        seats.tickets_made,
-        seats.ticket_points,
-        seats.routes_claimed,
-        seats.trains_left,
-        seats.cards_left,
-        seats.longest_trail,
-        seats.longest_bonus,
-        seats.n_claim,
-        seats.n_claim_wild,
-        seats.n_claim_double,
-        seats.n_draw_faceup,
-        seats.n_draw_blind,
-        seats.n_draw_tickets,
-        seats.n_keep,
-        seats.n_keep_extra,
-        seats.n_pass,
+        *(list(getattr(seats, f)) for f in SEAT_FIELDS),
+    ]
+    return game_rows, columns, games.seconds
+
+
+def _lockstep(
+    map_name: str,
+    n_players: int,
+    specs: list[AgentSpec],
+    local: list[int],
+    ids: dict[int, int],
+    *,
+    seed_root: int,
+    blocks: int,
+) -> Tables:
+    """A lineup with a learned agent: batched `VecEnv`s, the same blocks and rotations."""
+    played = play_lineup(
+        map_name, n_players, [specs[i].player() for i in local], seed_root=seed_root, blocks=blocks
     )
-    match_id = store.record_match(match, game_rows, zip(*columns, strict=True))
-    return MatchSummary(lineup, match_id, len(game_rows), games.seconds)
+    game_rows = [
+        (int(seed), int(rot), int(turns), f"{h:016x}")
+        for seed, rot, turns, h in zip(
+            played.block_seed, played.rotation, played.turns, played.final_hash, strict=True
+        )
+    ]
+    n = played.n_games
+    columns = [
+        np.repeat(np.arange(n), n_players).tolist(),
+        np.tile(np.arange(n_players), n).tolist(),
+        [ids[local[a]] for a in played.agent.ravel().tolist()],
+        *(played.seats[f].ravel().tolist() for f in SEAT_FIELDS),
+    ]
+    return game_rows, columns, played.seconds
 
 
 def run_round_robin(

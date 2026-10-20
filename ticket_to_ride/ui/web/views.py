@@ -21,6 +21,7 @@ from pathlib import Path
 
 import ttr_rust
 
+from ticket_to_ride.agents.registry import Explained
 from ticket_to_ride.ui.web import protocol as p
 
 #: `seg_owner` sentinels (crates/ttr-core/src/config.rs).
@@ -386,7 +387,7 @@ def scores(state: ttr_rust.State) -> list[p.Score]:
 
 
 def explanation(
-    game: ttr_rust.Game, before: ttr_rust.State, e: ttr_rust.Explanation, agent: str
+    game: ttr_rust.Game, before: ttr_rust.State, e: Explained, agent: str
 ) -> p.Explanation:
     """A bot's reasoning, its candidates decoded as the bot saw them."""
     return p.Explanation(

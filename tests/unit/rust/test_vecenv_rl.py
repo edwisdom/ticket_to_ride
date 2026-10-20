@@ -59,3 +59,42 @@ def test_a_bad_assignment_is_refused(rust: ModuleType) -> None:
         env.assign(0, ["learner", "h9"])
     with pytest.raises(ValueError, match="2-player"):
         env.assign(0, ["learner"])
+
+
+def test_outcomes_are_the_arenas_record_of_each_game(rust: ModuleType) -> None:
+    """Scripted seats on the arena's seeds play the arena's games, and `outcomes` records
+    them as `run_arena` does: one implementation of the table (`arena::outcome`)."""
+    env = rust.VecEnv("mini", 2, 3, 70)
+    for i in range(3):
+        env.assign(i, ["h1", "h3"])
+    envs, games, seats = env.outcomes()
+    want, want_seats = rust.run_arena("mini", 2, [("h1", None, 0), ("h3", None, 0)], [0, 1], 70, 3)
+    rotation0 = [g for g in range(len(want.block_seed)) if want.rotation[g] == 0]
+    assert envs == [0, 1, 2]
+    assert list(games.block_seed) == [want.block_seed[g] for g in rotation0]
+    assert list(games.final_hash) == [want.final_hash[g] for g in rotation0]
+    assert list(seats.agent) == [0, 1] * 3  # the seat, for the caller to map
+    score = {g: [] for g in rotation0}
+    for g, value in zip(want_seats.game, want_seats.score, strict=True):
+        if g in score:
+            score[g].append(value)
+    assert list(seats.score) == [v for g in rotation0 for v in score[g]]
+
+
+def test_outcomes_count_the_learners_moves_too(rust: ModuleType) -> None:
+    env = rust.VecEnv("mini", 2, 2, 5)
+    for i in range(2):
+        env.assign(i, ["learner", "h1"])
+    finish(env, np.random.default_rng(1))
+    _, games, seats = env.outcomes()
+    decisions = np.array(games.decisions)
+    moves = (
+        np.array(seats.n_claim)
+        + np.array(seats.n_draw_faceup)
+        + np.array(seats.n_draw_blind)
+        + np.array(seats.n_draw_tickets)
+        + np.array(seats.n_keep)
+        + np.array(seats.n_pass)
+    ).reshape(2, 2)
+    assert (moves.sum(axis=1) == decisions).all()
+    assert (moves[:, 0] > 0).all(), "the learner's moves were not counted"

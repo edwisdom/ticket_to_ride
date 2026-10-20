@@ -74,14 +74,27 @@ def test_a_spec_builds_the_agent_it_names() -> None:
     assert bot.act(state) in state.legal_actions()
 
 
-def test_learned_agents_have_a_seam_and_nothing_behind_it_yet() -> None:
-    """`ppo:` parses, so a spec can name one; building or identifying it says Phase 6."""
+def test_a_learned_spec_names_a_checkpoint_and_a_missing_one_says_so() -> None:
+    """`ppo:` parses without torch; building, identifying or seating one needs the file.
+    The rest is `tests/unit/rl/test_learned_agent.py`, which needs torch."""
     spec = parse_spec("ppo:runs/x/best.pt")
     assert (spec.family, spec.checkpoint, spec.name) == ("ppo", "runs/x/best.pt", "PPO (best)")
-    with pytest.raises(NotImplementedError, match="Phase 6"):
-        spec.build()
-    with pytest.raises(NotImplementedError, match="Phase 6"):
-        spec.identity()
+    assert spec.learned and not parse_spec("h3").learned
+    for use in (spec.build, spec.identity, spec.player):
+        with pytest.raises(FileNotFoundError, match=r"runs/x/best\.pt"):
+            use()
+
+
+def test_a_tuned_heuristic_cannot_sit_beside_a_learned_agent(tmp_path: Path) -> None:
+    """A lineup with a learned agent runs on `VecEnv`, whose scripted seats play a tier's
+    default constants -- so a tuned variant there is refused, not silently untuned."""
+    tuned = tmp_path / "h3_v2.toml"
+    tuned.write_text("[params]\nmin_points_per_train = 1.0\n", encoding="utf-8")
+    assert parse_spec("h3").player() == "h3"
+    with pytest.raises(ValueError, match="default constants"):
+        parse_spec(f"h3@{tuned}").player()
+    with pytest.raises(ValueError, match="default constants"):
+        parse_spec("h0", seed=5).player()
 
 
 def test_the_registry_does_not_import_torch() -> None:
