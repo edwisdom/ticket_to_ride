@@ -506,6 +506,35 @@ same radius for `+offset` and `-offset`: both tracks of every bowed double drew 
 and the crowding check reported them overlapping each other. It is `offset * copysign(1,
 h)`; `test_the_tracks_of_a_double_stay_parallel` holds their separation.
 
+### A learner trained against the heuristics rushes, and its rating does not show it
+
+PPO against H1-H6 reaches ~2020 on the panel -- H6 + 150 -- with a strategy that completes no
+tickets: long routes, the longest route, and a game ended before the heuristics finish theirs.
+A learner trained only against it beats it 81% in 30M steps. A rating against heuristics
+measures strength against *those* heuristics. Before believing a learned agent's number, read its
+ticket statistics (`games/tickets_made` in `metrics.jsonl`) and run the exploitability probe
+(`ttr train --opponents frozen:<checkpoint> --steps 30000000`).
+
+### Self-play collapses entropy; watch it per decision phase
+
+Self-play from that rusher took entropy from 1.3 to 0.36 nats at an unchanged coefficient,
+fastest at the second card draw (0.88 -> 0.19), while the panel rating fell. A fixed entropy
+coefficient does not hold against opponents that punish every loose move; `entropy_target`
+(an adaptive coefficient) does, and `entropy/<phase>` shows where a collapse starts.
+
+### Potential-based shaping cannot change which strategy wins
+
+Ticket-progress shaping with `Φ(terminal) = 0` left the rush in place, and a direct ticket
+bonus only delayed it. That is by construction for the shaping -- it changes how fast the best
+reply is found, not what it is. When the opponents make a strategy the best reply, change the
+opponents (`ttr league`).
+
+### A fresh exploiter against a strong target learns nothing
+
+The probe against the self-play champion read 0.000 for all 30M steps: a learner that never wins
+never sees a reward. One warm-started from a competent policy reached 60%. The league loop starts
+each exploiter from its target's own weights, at exactly 0.5.
+
 ---
 
 ## Part 2 — known traps in the work ahead

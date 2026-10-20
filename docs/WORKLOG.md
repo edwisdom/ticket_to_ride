@@ -5,6 +5,299 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-10-19 — Phase 6.0: PPO passes H6 by rushing, and the infrastructure Phase 6 keeps
+
+PPO on USA 2P passes H6 in 11 minutes and plateaus 150 Elo above it, **by rushing**: long
+routes, the longest route, a game ended before the heuristics finish their tickets, and no
+tickets of its own. A learner trained only against that agent beats it 81% in 30M steps.
+Self-play turns the rush into a longest-route race that beats its predecessor 80% but
+loses ground to the heuristics (§11's pool-overfit alarm), and is much harder to exploit.
+A 4x network is worse at equal wall-clock. Neither ticket shaping nor a ticket bonus
+moved the learner off the rush, which says the rush is close to the best reply to these
+opponents rather than an exploration failure alone. So Phase 6.0 ends by building the
+remedies the measurements point to -- an exploiter league, a magnet and an entropy floor,
+forced ticket exploration -- and running four iterations: exploitability ~0.55, no collapse,
+slow gains against held-out agents, and a population that is still all rush variants.
+
+| stage | steps | wall-clock | panel rating (fresh decks) | vs H6 | probe at 30M |
+| --- | --- | --- | --- | --- | --- |
+| scripted pool, from scratch | 183M | 41 min | **2025 [2009, 2040]** | 0.686 | **0.812** (fresh) |
+| self-play league, from it | 89M | 24 min | 1973 [1958, 1987] | 0.598 | 0.000 fresh, 0.604 warm |
+| scripted pool, 2x1664 | 91M | 41 min | 1862 (eval decks) | 0.414 | -- |
+| exploiter league, from the racer | 160M | 4 x ~25 min | 1985 (eval decks) | 0.643 | 0.54-0.58 (warm) |
+
+Ratings are on the README's scale (H3 = 1500; H6 reads 1876 in the same fit), from 1000
+paired blocks per panel member on decks no training eval used. Every run: USA 2P, MPS,
+1024 envs x 64 steps, 8 minibatches of 8k, 2 epochs, clip 0.2, lr 3e-4, entropy 0.01,
+GAE lambda 0.95, gamma 1, `V_margin` weight 0.3, grad clip 1.
+
+### Built, and kept
+
+It replaces `ticket_to_ride/rl/ppo_spike.py`, which is deleted.
+
+- **The trainer** (`rl/ppo.py`, `ttr train`). Masked categorical policy, `V_win` and a
+  `V_margin` head (`tanh(margin / 40)`, weight 0.3), PPO with **per-seat GAE**: a seat's
+  trajectory is its own decisions, with everything between them -- a heuristic's reply, a
+  frozen network's, the other seat's in self-play -- part of its environment. Terminal
+  rewards land on each seat's last decision; a trajectory the rollout cuts is bootstrapped
+  from the current position, negated when the other seat is to move. Opponents
+  (`rl/league.py`): `scripted` (H1-H6 drawn by `p(1-p) + 0.01`, `p` an EMA of the learner's
+  score against the tier), `league` (§7.1's mix: 50% self, 35% past checkpoints by PFSP
+  `(1-p)^2`, 15% scripted), `frozen:<checkpoint>` (the exploitability probe). An optional
+  potential-based ticket term (`rl/shaping.py`), a ticket bonus, forced ticket draws, a
+  permanent population, a magnet and an entropy floor -- all off by default; see below.
+- **Run directories** (`tracking/`): `runs/{ts}-{name}-{sha}[-dirty]/` with manifest (git
+  sha, dirty flag and patch, uv.lock hash, torch, device, argv, OBS_VERSION, the encoder
+  contract), config, `metrics.jsonl` as the record and TensorBoard as a view of the same
+  dicts (`make tb`), and **self-describing checkpoints** (`rl/checkpoint.py`: arch kwargs,
+  encoder contract with a layout digest, config, optimizer, progress, league state)
+  every 15 minutes, plus `latest.pt` and `best.pt`. Loading under a different contract is
+  a hard error. `--resume` continues the counters, the league and the optimizer on fresh
+  decks; `touch <run>/STOP` ends a run with a last evaluation and checkpoint.
+- **What is logged.** Per update: policy, value and margin loss, entropy overall and per
+  decision phase (opening keep, main, second draw, keep), the policy's mass per action type
+  at the main choice, action-type frequencies, approx KL, clip fraction, explained variance
+  (both heads), grad norm, steps/s with the env / network / bookkeeping / update split,
+  `mask_violations` (asserted 0; the run stops otherwise). Per finished game, aggregated per
+  update and per opponent: score and win rate, margin, tickets kept / completed / failed,
+  ticket draws, ticket points, points per train, longest-route rate, trains left, turns.
+- **The panel** (`eval/panel.py`): paired seeds (both seatings of each block) against H3,
+  H5 and H6, scores with block-bootstrap intervals (`stats.bootstrap_mean`), and an implied
+  rating from one Bradley-Terry fit (`stats.bradley_terry`, `stats.bootstrap_elo`) over the
+  agent's games and the panel's own round robin on 2000 blocks, anchored at H3 = 1500. In
+  that fit H5 reads ~1662 and H6 ~1870 (README: 1686, 1876).
+- **Learned agents everywhere a heuristic goes.** `ppo:<checkpoint>` in
+  `agents/registry.py`: greedy, CPU inference (`rl/agent.py`); identity = blake2b of the
+  weights plus a behaviour hash over fixed probe games against H3; plays only the board it
+  learned (the server refuses a game on another). `eval/lockstep.py` plays any lineup with
+  a learned agent on the arena's seed blocks and rotations with batched `VecEnv`s, so
+  `ttr arena --agents h3,...,ppo:<checkpoint>` records it and it shows on both
+  leaderboards; `ttr serve --agents ...,ppo:<checkpoint>` seats it. `ttr panel` rates a
+  checkpoint.
+- **Engine additions** (behaviour-preserving): `VecEnv.outcomes()` records every finished
+  game with the arena's own code (`arena::outcome`, factored out of `play_one`), including
+  learner moves in the action counts; `VecEnv.assign` advances only the environment it
+  assigns (it scanned the whole batch, which was most of the training loop's bookkeeping).
+
+### Stage 1: the scripted pool
+
+From scratch, opponents H1-H6 drawn by `p(1-p) + 0.01`, with the `V_margin` head -- the
+probe's setup plus the two changes asked for. `runs/20261019-215719-scripted-bf04e4f171`.
+
+| steps | minutes | rating [95%] | vs H3 | vs H5 | vs H6 |
+| --- | --- | --- | --- | --- | --- |
+| 10M | 2.3 | 1518 [1495, 1537] | 0.588 | 0.307 | 0.045 |
+| 20M | 4.6 | 1654 [1634, 1674] | 0.785 | 0.451 | 0.176 |
+| 30M | 6.8 | 1739 [1719, 1761] | 0.873 | 0.607 | 0.234 |
+| 40M | 9.1 | 1867 [1846, 1891] | 0.926 | 0.795 | 0.428 |
+| 50M | 11.4 | 1912 [1887, 1938] | 0.961 | 0.824 | 0.494 |
+| 71M | 15.9 | 1940 [1916, 1966] | 0.973 | 0.852 | 0.527 |
+| 91M | 20.3 | 1953 [1927, 1981] | 0.965 | 0.846 | 0.580 |
+| 111M | 24.8 | 1999 [1972, 2029] | 0.953 | 0.895 | 0.652 |
+| 131M | 29.2 | 2013 [1986, 2042] | 0.977 | 0.904 | 0.646 |
+| 151M | 33.6 | 2021 [1993, 2049] | 0.973 | 0.912 | 0.660 |
+| 172M | 38.0 | 2030 [2003, 2060] | 0.979 | 0.893 | 0.693 |
+
+(Training evals: 256 blocks on fixed decks, so successive points face the same deals.)
+It passes H6 at ~50M steps and **plateaus at ~2020 from ~120M (27 min)**: the mean over
+111-146M is 2012, over 151-181M 2022. Stopped at 183M. The `p(1-p)` weighting made a
+curriculum of it -- H1 first, then H2/H3 -- and by the end H6 took a quarter of the games.
+Slower to H6 than the 3.4 probe read (52.5% at 23M, 200 unpaired games), probably the
+curriculum: H6 barely played until the learner could beat it.
+
+**What it learned is a rush.** Per game against the pool at the end: tickets kept 2.0
+(the minimum), **completed 0.01, drawn 0.00**, ticket points -22.9, points per train
+1.99, the longest route in 89% of games, 0.3 trains left, 65 turns. Against H6 (64
+blocks): 87 route points from 11 claims, mostly 5- and 6-car routes, and the game ends at
+turn 64 with H6 still holding 10.8 trains -- H6 completes 2.1 of 3.1 tickets and still
+loses the race. It does not hoard (1.7 cards left; H6 6.3). Ticket completion *fell* during
+training, from 0.21 a game at 3M steps to 0.01: early on the lesson was that tickets cost
+points, and nothing in the pool ever made them pay.
+
+### Stage 2: the self-play league
+
+From the stage-1 champion; §7.1's mix: 50% current policy (both seats learner seats, GAE
+per seat), 35% past snapshots by PFSP (one every 10M steps, 4 drawable at a time), 15%
+scripted by `p(1-p)`. `runs/20261019-223831-league-6f7660d596`.
+
+| steps | minutes | rating | vs H6 | vs its start (head to head) | entropy |
+| --- | --- | --- | --- | --- | --- |
+| 0 | 0 | 2040 | 0.699 | 0.500 | 0.93 |
+| 15M | 4.0 | 1987 | 0.637 | 0.820 | 0.65 |
+| 30M | 8.1 | 1949 | 0.562 | 0.785 | 0.50 |
+| 45M | 12.3 | 1965 | 0.592 | 0.824 | 0.44 |
+| 60M | 16.5 | 2000 | 0.637 | 0.748 | 0.46 |
+| 75M | 20.6 | 1961 | 0.596 | 0.810 | 0.36 |
+| 89M | 24.3 | 1971 | 0.592 | 0.758 | 0.38 |
+
+**§11's pool-overfit alarm, both halves.** Against its own starting point it wins ~80%
+from 15M steps on (fresh decks, 2000 games: **0.799 [0.782, 0.815]**), while its panel
+rating falls ~50 to **1973 [1958, 1987]** and never recovers; its `best.pt` stayed the
+step-0 weights. Entropy fell from 1.3 (end of stage 1, same coefficient) to 0.36-0.46,
+fastest at the second card draw (0.88 -> 0.19). What it learned: against its predecessor it
+takes the longest route in 94% of games (trail 31.7 cars vs 19.4). Still no tickets
+(0.05 completed). The rush has a cheap counter and the pool is all rushers, so the best
+reply is a sharp, specialized one.
+
+### Exploitability probes (§11)
+
+A fresh PPO trained only against a frozen, greedy target for 30M steps; its score against
+the target is measured on the panel's decks, both seatings.
+
+| target | 10M | 20M | 30M | the probe's own panel rating |
+| --- | --- | --- | --- | --- |
+| stage-1 champion, fresh probe | 0.128 | 0.725 | **0.812 [0.776, 0.848]** | 874 |
+| league champion, fresh probe | 0.000 | 0.000 | **0.000** | 580 |
+| league champion, probe warm-started from the stage-1 champion (starts at 0.242) | 0.516 | 0.588 | **0.604 [0.570, 0.639]** | 1719 (from 2040) |
+
+**The stage-1 champion is badly exploitable** (> 70%), and the exploit is cheap: the probe
+claims 7.7 double-route halves a game to the champion's 3.8 -- at 2P one claim closes both
+tracks -- holds its trail to 15 cars, and stretches the game to 77 turns. Its 2025 against
+the heuristics is mostly an exploit of opponents that never contest a route or hurry the
+end. **The league champion is far more robust**: a fresh probe never won a game (no signal
+to learn from), and one started from a competent player reached 60% while its own rating
+fell 320 -- §11's "reasonably robust" zone, with the probe still rising.
+
+### Net size
+
+The 2x512 MLP (2.45M parameters) against 2x1664 (9.88M, 4.0x), same depth, scripted pool
+from scratch, the same 41 minutes.
+
+| | steps/s | env | network | update (µs/step) | 10 min | 20 min | 30 min | 41 min |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2x512 | 78.2k | 3.7 | 2.6 | 6.0 | 1889 | 1945 | 2035 | 2040 |
+| 2x1664 | 37.5k | 4.1 | 4.3 | 17.7 | 1725 | 1805 | 1841 | 1862 |
+
+Per sample the big net led until ~30M steps (1797 vs 1739), then stalled at ~1840-1860
+from 45M on, at the same learning rate; it plays the same rush (0.04 tickets). **The 2x512
+stays**, and nothing here says the MLP stalls for capacity -- §6.2's entity encoder waits.
+
+### Steps/s and the loop split, at the chosen net
+
+2x512, 1024 envs, MPS, against the scripted pool: **78k learner steps/s** -- env 3.7 µs a
+step (observe, mask, step, and the heuristics' replies inside Rust), network 2.6 (the
+rollout's forward and sampling), bookkeeping 0.5 (outcomes, statistics, new opponents),
+update 6.0 (two epochs). Self-play: 60k (env 1.6, network 6.3 -- frozen opponents run on
+their rows -- update 6.7). Probes: 45-59k. Evaluation costs ~1 s of play per 1536 games.
+Before `VecEnv.assign` stopped scanning the whole batch, bookkeeping was 1.7 µs a step.
+
+### Tickets: shaping and a bonus do not move it
+
+- **Potential-based ticket shaping** (`rl/shaping.py`, §6.3 scheme B), coefficient 0.01 per
+  point of estimated settlement, from scratch: the same rush (0.09 completed, -21.6 ticket
+  points at 45M) and slower (1749 vs 1889 at 45M). Shaping of this kind leaves the optimal
+  policy unchanged by construction; it can only help exploration.
+- **A ticket bonus** (`ticket_bonus`: the return counts 0.02 x ticket points): completions
+  rose to 0.42 a game at 5-8M steps, then fell to 0.15 as winning took over -- a rush again.
+
+So the rush is close to the best reply to this pool, not only an exploration failure, and
+the agent had also learned never to draw tickets. Hence the next section's forced late
+ticket draws, and opponents that punish the rush.
+
+### The remedies, and an exploiter league
+
+Asked for after the findings above: exploiters in the population, regularization against
+collapse, and something for tickets. All three are in `rl/` and kept:
+
+- **Exploiters as permanent members** (`rl/exploiters.py`, `ttr league`). `TrainConfig
+  .population` holds permanent league members, never evicted, drawn with the past snapshots
+  by PFSP and logged per member (`games/vs_<member>`, `league/p_<member>`). The loop
+  alternates: the main agent trains `main_steps` against the population, itself and the
+  tiers; then an exploiter, warm-started from the frozen main agent (so it starts at exactly
+  0.5), trains `exploiter_steps` against it alone and joins the population. Its final score is
+  the iteration's **approximate exploitability** (AlphaStar's main exploiters; PSRO's
+  best-response oracle; Timbers et al.'s ABR). Held-out agents, never trained against, are
+  played every iteration. The main agent is one run resumed each iteration; `league.json`
+  holds the loop's state.
+- **Regularization.** `kl_coef`: `KL(pi || magnet)` in the loss, the magnet a frozen copy of
+  the learner refreshed every `magnet_every` steps (magnetic mirror descent; R-NaD's reference
+  policy). `entropy_target`: the entropy coefficient adapts in log space to hold a floor.
+- **Tickets.** `forced_ticket_draws` -- §11's own fix for "never draws tickets": now and then,
+  late in the game, the environment draws tickets for the learner; that draw is not trained on
+  as its choice, the keep that follows is. And `ticket_bonus` for ticket-playing style
+  specialists (above: the 0.02 specialist still rushed).
+
+**The run** (`runs/league1`, main run `runs/20261020-003836-main-83a5c5aaa4`): the main agent
+starts from the league racer; population at the start: the rusher, the racer and the probe that
+beat the rusher (a blocker); held out: the warm probe of the racer, the 2x1664 rusher and the
+ticket-bonus specialist. Main: 35% self, 50% frozen members (PFSP, 6 drawable), 15% tiers; KL
+0.1 to a magnet refreshed every 20M steps; entropy floor 0.8 nats; forced draws on 3% of
+main-turn decisions with at most 20 trains left. Each iteration: 40M main steps, then a 30M-step
+exploiter. About 25 minutes an iteration.
+
+| iteration | main steps | panel | vs H6 | exploiter vs `main_k` | held out: warm probe | 2x1664 rusher | bonus specialist |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 40M | 1985 [1956, 2012] | 0.619 | 0.559 [0.519, 0.600] | 0.416 | 0.884 | 0.976 |
+| 1 | 80M | 1984 [1959, 2011] | 0.621 | 0.543 [0.500, 0.582] | 0.424 | 0.892 | 0.979 |
+| 2 | 120M | 1998 [1972, 2029] | 0.629 | 0.553 [0.516, 0.590] | 0.430 | 0.882 | 0.973 |
+| 3 | 160M | 1985 [1961, 2014] | 0.643 | 0.577 [0.541, 0.616] | 0.457 [0.430, 0.482] | 0.882 | 0.980 |
+
+(Panel and vs H6: the main run's training evaluation, 256 blocks. Exploiters: 512 blocks on the
+panel's decks. Held out: 512 fresh blocks.)
+
+How each agent plays, against H6 on the same 128 blocks:
+
+| agent | vs H6 | tickets made | route points | claims | doubles | longest route | turns | H6's trains left |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| rusher (stage-1 champion) | 0.703 | 0.00 | 89.4 | 10.8 | 1.6 | 0.86 | 64.2 | 11.9 |
+| league racer | 0.598 | 0.02 | 89.7 | 10.8 | 1.6 | 0.85 | 64.8 | 10.6 |
+| probe of the rusher (blocker) | 0.004 | 0.03 | 58.7 | 16.6 | 8.5 | 0.01 | 80.4 | 1.0 |
+| probe of the racer (warm) | 0.297 | 0.01 | 96.6 | 9.4 | 1.3 | 0.14 | 67.4 | 8.8 |
+| ticket-bonus specialist | 0.168 | 0.13 | 76.2 | 12.7 | 3.4 | 0.44 | 68.4 | 7.1 |
+| exploiters 0-3 | 0.48-0.54 | 0.05-0.14 | 86.6-88.0 | 11.2-11.5 | 1.9-2.2 | 0.80-0.88 | 65.0-66.8 | 9.9-10.3 |
+| `main_0`-`main_3` | 0.57-0.63 | 0.02-0.05 | 89.6-90.8 | 10.5-10.8 | 1.4-1.8 | 0.84-0.91 | 64.1-64.6 | 10.5-11.1 |
+
+What it showed:
+
+- **The remedies fixed what they target.** Entropy held at ~0.8 (the adaptive coefficient
+  settled at 0.010-0.024); no pool overfit -- the main agent scores 0.55-0.60 against its start,
+  not self-play's 0.80, and its panel rating did not fall; and every loop checkpoint is far
+  harder to exploit than the rusher (0.81) and a little harder than the racer it started from
+  (0.60).
+- **Progress that is not exploitation, but slow.** Against agents it never trains on, the main
+  agent improved monotonically: the warm probe 0.416 -> 0.457, H6 0.619 -> 0.643. The panel
+  rating stayed flat at ~1990 and exploitability flat at 0.54-0.58 -- no trend inside four
+  iterations, and §14.3's 0.55 bar is met only by `main_1`, within noise.
+- **The population is not diverse.** Every competitive learned agent -- the racer, all four
+  exploiters, all four main checkpoints -- plays the same rush against H6. The only other
+  styles are weak (the blocker, the bonus specialist). An exploiter warm-started from the main
+  agent inherits its style and learns a counter within it; the population is a monoculture of
+  rush variants, so the main agent polishes the rush instead of finding new play.
+- **Tickets are still unsolved.** Forced late draws lifted completions to ~0.14 a game in
+  training (0.02-0.05 greedy, against H6); the policy never draws tickets on its own.
+
+The next step is diversity in style, not more iterations of the same population: members that
+play tickets -- behaviour-cloned H5/H6, which complete about two tickets a game, kept near their
+prior by a KL term as AlphaStar kept its league near its supervised policy -- and exploiters
+initialized away from the main agent. PLAN.md §14.3 sets the bar Phase 6 now aims at.
+
+### §11's failure modes, as they showed
+
+| failure | seen | evidence |
+| --- | --- | --- |
+| never draws extra tickets | **yes, in its extreme form** | 0.00 draws a game; 0.01 of 2 kept tickets completed; -23 ticket points |
+| ticket gluttony | no | keeps the minimum, 2.0 |
+| card hoarding | no | 1.7 cards left at the end (H6: 6.3) |
+| ignores blocking | **yes** | the probe beat it 81% mostly by claiming double routes -- §11's own prediction, "the BR probe finds and crushes a non-blocker" |
+| self-play pool overfit | **yes, both halves** | 80% against its start while the panel fell 2025 -> 1973; entropy 1.3 -> 0.36 |
+| longest path ignored | no | 89% of games (stage 1), 94% against its predecessor (league) |
+| double-route bugs | no sign | doubles claimed 1.8-3.1 a game; the probe used them heavily |
+| value head learns turn count | not measured | |
+| seat leakage, N > 2 | n/a | 2P only |
+
+### Decided here, open to objection
+
+- Training evaluations use 256 paired blocks on fixed decks (~1 s of play); champions are
+  re-rated on 1000 fresh blocks (`ttr panel`), since `best.pt` is a maximum of noisy
+  evaluations.
+- A learned agent's identity is its weights plus a behaviour hash over 8 probe games against
+  H3, and `checkpoint` is left empty: the same weights at two paths are one player, and an
+  overwritten `best.pt` is a new one.
+- Exploitability probes play the target greedily, as it is deployed; league opponents
+  sample.
+
+---
+
 ## 2026-10-18 — The ladder stops at H6: two rounds with nothing to promote
 
 Rounds 8 and 9 started from H6 and produced nothing promotable, which is the stopping

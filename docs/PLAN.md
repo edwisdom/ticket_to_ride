@@ -9,6 +9,9 @@ core becomes its own oracle. New phases 3.1-3.4 are inserted between Phases 3 an
 
 Revision 2, 2026-10-17, at the user's direction: Phase 4 becomes a web client and the terminal
 client is dropped; the web UI moves up from Phase 8 (§14.2). Superseded text is marked in place.
+
+Revision 3, 2026-10-19, after Phase 6.0's measurements: Phase 6's exit bar is replaced and Phase 5
+folds into Phase 7 (§14.3). Superseded text is marked in place.
 -->
 
 # Ticket to Ride — Game Engine + Self-Play RL
@@ -512,10 +515,11 @@ completion and is the #1 cause of the "agent never draws tickets" failure.
 | **H4** | H3 + opponent modeling: the **threatened-edge** primitive (an unclaimed edge merging two components of the opponent's network, weighted by the network length it would join), the threat-pricing rules from §1, early grabs on contested double-route halves in 2–3P, hoard-and-strike | **the bar that matters** |
 | S1 | Flat Monte Carlo: K determinized rollouts per legal action with H3 as rollout policy | plumbing sanity check |
 | S2 | **SO-ISMCTS** with H3 rollouts, 800–2000 iters/move | strong with zero NNs |
-| R1 | **PPO self-play** + prioritized league | target: beat H4 ≥65% |
+| R1 | **PPO self-play** + prioritized league | target: beat H4 ≥65% *(Revision 3: retired -- a rush clears it while an exploiter beats it 81%; §14.3 has the bar)* |
 | R2 | **ISMCTS + learned prior/value + belief-driven determinization** | the destination |
 
-A learned agent that doesn't beat **H4** at ≥65% paired win rate is not done. And per §1, every heuristic's
+A learned agent that doesn't beat **H4** at ≥65% paired win rate is not done. *(Revision 3: necessary but
+nowhere near sufficient -- §14.3.)* And per §1, every heuristic's
 constants live in config, with a test asserting each heuristic actually exercises every action type
 (including drawing extra tickets) on every map — that's the exact bug that invalidated the paper's baselines.
 
@@ -701,6 +705,9 @@ target, but **observe costs ~120–190 µs of CPU per observation** (exact Stein
 at **~35k env-steps/s**, about 30× short of target and below what the network can consume. FFI
 overhead is ~0.04 µs per call and is not the problem. Phase 3.2 exists to close this gap.)*
 
+*(Measured 2026-10-19, Phase 6.0: PPO passes H3 at ~10M steps and H6 at ~50M (11 minutes), at 78k
+learner steps/s -- the step counts below held, the wall-clock was ~30x pessimistic.)*
+
 **Budgets (2P):** PPO beats H3 at 30–60M steps (4–8 h); beats H4 at 150–400M steps (1–3 days); R2 clearly
 above H4 and ISMCTS-2000 at 300k–1M self-play games (10–35 h); "beats strong humans" at 2–5M self-play games
 (1–3 weeks continuous).
@@ -878,8 +885,8 @@ determinization validator passes on 1M samples.
 | **3.3** (1–2 d) | *Revision 1.* Modal: image that builds `ttr_rust`, a runs Volume, `ttr cloud …` wrapper, `device` setting, spend cap (§14.1) | `ttr bench` and a 10k-game arena run on Modal (CPU and GPU containers); arena outcomes identical to local for the same seed root; results land locally; budget cap set; cost per experiment recorded |
 | **3.4** (3–5 d) | *Revision 1, tentative.* PPO spike on TTR-mini 2P, plus the `VecEnv` RL additions it forces: returns before reset, seat→policy routing with scripted opponents stepping in Rust, aux targets, game-record export (§14.1) | beats random ≥95% within 2M steps (§13 ablation 4); beats H1 on mini; `mask_violations == 0`; measured steps/s on MPS and on a Modal GPU replace the §9 estimates |
 | **4** (5–8 d) | *Revision 2: the web client (§14.2).* Engine bindings for one decision at a time with the heuristics' reasoning; a FastAPI game server and play store; a Svelte client with a board in the physical game's style, spectating and post-game review; human ratings. *(Was: `HumanAgent`, projection + lat/lon, terminal client, `ttr play`, `ttr replay`.)* | you play full 2P games against H3 and H4 on both maps without confusion; every game rebuilds from the store; the masking test passes; your rating sits on the bot leaderboard with an interval; **you lose to H3 at least once** |
-| **5** (3–4 d) | Planned API revision pass (§8.1); determinization sampler + validator + particle filter; flat MC; SO-ISMCTS | ISMCTS-1000 beats H4 with SPRT-confirmed Δelo >+100; **strength monotone in sim count (200<500<1000<2000)** — the canonical proof the search is correct; validator passes 1M samples |
-| **6** (4–6 d) | `rl/encode` (versioned); nets; vec env; PPO; league; tracking; run dirs/manifests/checkpoints *(Revision 1 adds: history features as `OBS_VERSION` 2 and the history-probe experiment, §14.1; **now version 3** — 2 went to the plan-walk fix before Phase 3.4, see WORKLOG 2026-10-17)* | run dir complete and `--resume` continues the same trajectory; **`mask_violations == 0` throughout**; beats H3 by ~40M steps and H4 ≥65%; checkpoints refuse to load under a bumped `OBS_VERSION`; `points_per_train` visibly rises; history probe reported either way |
+| **5** (3–4 d) | Planned API revision pass (§8.1); determinization sampler + validator + particle filter; flat MC; SO-ISMCTS | ISMCTS-1000 beats H4 with SPRT-confirmed Δelo >+100; **strength monotone in sim count (200<500<1000<2000)** — the canonical proof the search is correct; validator passes 1M samples *(Revision 3: folded into Phase 7, §14.3)* |
+| **6** (4–6 d) | `rl/encode` (versioned); nets; vec env; PPO; league; tracking; run dirs/manifests/checkpoints *(Revision 1 adds: history features as `OBS_VERSION` 2 and the history-probe experiment, §14.1; **now version 3** — 2 went to the plan-walk fix before Phase 3.4, see WORKLOG 2026-10-17)* | run dir complete and `--resume` continues the same trajectory; **`mask_violations == 0` throughout**; ~~beats H3 by ~40M steps and H4 ≥65%~~ *(Revision 3: replaced by §14.3's bar)*; checkpoints refuse to load under a bumped `OBS_VERSION`; `points_per_train` visibly rises; history probe reported either way |
 | **7** (1–2 w) | Batched ISMCTS + learned prior/value + belief head; AZ trainer; PFSP league | R2 beats the PPO agent (SPRT); Elo rises monotonically over ≥5 promotion generations; `cycle_fraction` tracked; BR-probe exploitability trending down; a 24 h unattended run completes |
 | **8** | Transformer net + color-symmetry regularizer; introspection overlay for learned agents *(Revision 2: the web UI itself moved to Phase 4)*; public deployment and human gauntlet; optional R-NaD / Deep-CFR-on-mini | **beats you consistently**; your Elo lands on the same leaderboard as the bots |
 
@@ -1202,6 +1209,63 @@ play; a data-use notice, since games become training data; rate limits; one live
 server-timed moves; our own name and art. Modal can host the ASGI app only with an external database,
 since its containers are ephemeral; a small VM with SQLite and Litestream is the alternative. Decide when
 deploying.
+
+### 14.3 Revision 3 (2026-10-19): Phase 6 after Phase 6.0
+
+**What Phase 6.0 measured** (WORKLOG, 2026-10-19):
+
+- PPO from scratch on USA 2P passes H6 in ~50M learner steps -- 11 minutes on the M2 Max, at 78k
+  learner steps/s -- and plateaus at ~2020, H6 + 150, by ~120M steps. §9's step budgets held; its
+  wall-clock was ~30x pessimistic.
+- **That strength is mostly an exploit of the heuristics.** The agent rushes: long routes, the
+  longest route, the game ended before the heuristics finish their tickets, no tickets of its own.
+  A 30M-step exploiter (10 minutes) beats it 81%, mostly by claiming double routes. A bar measured
+  against heuristics alone cannot tell this from strength.
+- Self-play from it overfits its own pool (§11's alarm: 80% against its start, -50 on the panel,
+  entropy 1.3 -> 0.4) but is far harder to exploit. An exploiter league -- permanent population
+  with PFSP, a learned exploiter added each iteration, KL to a refreshed magnet, an entropy
+  floor -- removes the collapse and the overfit and holds the approximate exploitability at
+  0.54-0.58 (the rusher: 0.81), with slow gains against held-out agents. But its population
+  stays a monoculture: every competitive member, exploiters included, plays the same rush.
+- The 2x512 MLP is the network: a 4x one is ~170 Elo worse at equal wall-clock.
+- Tickets are the open problem. Potential-based shaping and a ticket bonus both converged back to
+  the rush; forced late ticket draws had moved completions from 0.08 to 0.14 a game by the time
+  this note was written.
+
+**The bar.** "Beats H3 by ~40M steps and H4 ≥65%" is retired: the rush cleared it in under 20
+minutes while an exploiter trained for 10 minutes beat it 81%. Phase 6 is done when one
+checkpoint meets all four:
+
+1. **Hard to exploit**: a 30M-step exploiter warm-started from it scores ≤ 0.55 against it
+   (512 paired blocks, both greedy).
+2. **Strong against the heuristics**: ≥ 2050 on the panel -- H3, H5 and H6, 1000 fresh paired
+   blocks each -- which is H6 + 175.
+3. **Beats where it came from**: ≥ 0.55 head to head against every Phase 6 champion, probe and
+   exploiter, on fresh decks.
+4. **Plays the whole game**: completes at least one ticket a game on average against the panel,
+   and draws tickets in some games. A rush completes none; this is the tell.
+
+The mechanics criteria of the Phase 6 row stand and are met (`mask_violations == 0`, run
+directories and `--resume`, refusing a checkpoint under another encoder contract); the history
+probe is still owed.
+
+**What remains of Phase 6, in order.** 6.1, the exploiter league (`ttr league`) to the bar,
+with diversity in style first: ticket-playing members -- behaviour-cloned H5/H6, which complete
+about two tickets a game, kept near that prior by a KL term as AlphaStar kept its league near
+its supervised policy -- and exploiters initialized away from the main agent, since one
+warm-started from it inherits its style; a higher forced-draw rate; opponents sampled from the
+population's equilibrium (PSRO's meta-Nash over the payoff matrix) if PFSP starts to cycle. 6.2, the history features (`OBS_VERSION` 3) and the history probe
+(§14.1), and the opponent-ticket belief head (§6.3), which R2's belief-driven determinization
+needs anyway. Runs stay local: an iteration is ~25 minutes.
+
+**Phase 5 no longer comes before Phase 7.** Its exit criterion -- ISMCTS-1000 with H3 rollouts
+beating H4 by +100 -- measures a search ~500 Elo below the policy it would guide, and is dropped.
+Its machinery is still needed, by R2: the determinization sampler and its validator, the particle
+filter, and batched SO-ISMCTS in Rust, proven correct by strength that is monotone in
+simulations. That becomes Phase 7's first sub-phase, built with the learned policy as the prior
+and the learned value at the leaves from the start. Phase 7 follows 6.1: R2 needs a prior and a
+value that are not an exploit, and search at decision time is the strongest remaining lever
+against exploitability.
 
 ## 15. Main risks
 

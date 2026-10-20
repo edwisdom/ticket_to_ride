@@ -19,7 +19,7 @@ training reinforcement learning agents against it via self-play.
 | 3.4 | PPO spike on TTR-mini (tentative) | done |
 | 4 | Web client: play the heuristics in a browser | built (4.1-4.3); your games against H3-H6 next |
 | 5 | Determinization + ISMCTS | |
-| 6 | PPO self-play + league | |
+| 6 | PPO self-play + league | 6.0 done: past H6 (2025) by rushing; trainer, panel, exploiter league built. 6.1 next (PLAN §14.3) |
 | 7 | ISMCTS + learned priors | |
 | 8 | Scaling, public deployment, human gauntlet | |
 
@@ -46,7 +46,7 @@ on one thread (126.9 before Phase 3.2), and `VecEnv` -- one call per batch, buff
 written in place -- runs observe + mask + step at **~980,000 env-steps/s** over 1024 USA 2P
 games (`ttr bench --suite vecenv`).
 
-On an M2 Max. 366 Rust tests (and 7 `#[ignore]`d sweeps) and 195 Python tests; ttr-core line
+On an M2 Max. 382 Rust tests (and 7 `#[ignore]`d sweeps) and 231 Python tests; ttr-core line
 coverage 96%.
 
 Seven scripted agents, H0–H6, rated over 21,000 paired games in a few seconds. **H3 is the
@@ -162,6 +162,7 @@ uv run ttr train --name scripted --opponents scripted      # PPO against H1-H6, 
 uv run ttr train --name league --opponents league --init runs/<run>/checkpoints/best.pt
 uv run ttr train --opponents frozen:<checkpoint> --steps 30000000   # the exploitability probe
 uv run ttr train --resume runs/<run>                       # `touch runs/<run>/STOP` ends a run
+uv run ttr league --dir runs/league1 --init <checkpoint> --population <a>,<b> --holdout <c>
 make tb                                                    # TensorBoard over runs/
 uv run ttr panel runs/<run>/checkpoints/best.pt            # rating against H3, H5 and H6
 uv run ttr arena --agents h3,h5,h6,ppo:runs/<run>/checkpoints/best.pt --blocks 500
@@ -172,7 +173,9 @@ Each run gets its own directory under `runs/`: the manifest (git sha and dirty f
 encoder contract, device), the config, `metrics.jsonl` -- the record; TensorBoard renders
 it -- and self-describing checkpoints that refuse to load under a different encoder
 contract. Opponents are scripted tiers chosen where the learner scores about half, a league
-of its own past checkpoints with the tiers kept as anchors, or one frozen checkpoint. Every
+of its own past checkpoints with the tiers kept as anchors, or one frozen checkpoint.
+`ttr league` alternates: the main agent trains against a growing population, then an exploiter
+trained only against it joins -- its score is the agent's approximate exploitability. Every
 few million steps the agent plays H3, H5 and H6 on fixed seed blocks, both seatings, and
 reads a rating on the scale above. `ppo:<checkpoint>` plays greedily on the CPU anywhere a
 heuristic does: in the arena, on the leaderboard, and across the table in `ttr serve`.
