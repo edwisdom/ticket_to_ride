@@ -50,6 +50,8 @@ def scenario() -> SimpleNamespace:
         marg=marg,
         boot=np.array([[0.3, -0.3], [0.1, -0.1]], dtype=np.float32),
         boot_margin=np.array([[0.05, -0.05], [0.2, -0.2]], dtype=np.float32),
+        phi=None,
+        boot_phi=np.zeros((n, 2), dtype=np.float32),
     )
 
 
@@ -109,3 +111,25 @@ def test_the_terminal_reward_lands_on_each_seats_last_decision() -> None:
     assert adv[1, 0] == adv[3, 0] == -1.0  # seat 1 lost it
     assert adv[4, 0] == adv[5, 0] == 0.0  # the next game is unfinished, bootstrapped at 0
     assert adv[0, 1] == adv[2, 1] == adv[3, 1] == -1.0  # env 1's learner lost
+
+
+def test_ticket_shaping_adds_the_change_in_potential_and_telescopes() -> None:
+    """With lambda 1 and zero values the shaped advantage of a decision is its return plus
+    the potential still to change: `R - Φ(here)` in a finished game (the terminal potential
+    is 0), `Φ(cut) - Φ(here)` where the rollout cut the game."""
+    r = scenario()
+    r.value = torch.zeros_like(r.value)
+    r.boot = np.zeros_like(r.boot)
+    r.phi = torch.tensor(np.random.default_rng(8).uniform(-0.5, 0.5, (6, 2)), dtype=torch.float32)
+    r.boot_phi = np.array([[0.2, -0.1], [0.05, 0.3]], dtype=np.float32)
+    adv, _, madv, _ = advantages(cast("Rollout", r), 1.0)
+    phi = r.phi.numpy()
+    assert adv[0, 0] == pytest.approx(1.0 - phi[0, 0])  # seat 0 of env 0 won
+    assert adv[1, 0] == pytest.approx(-1.0 - phi[1, 0])  # seat 1 lost
+    assert adv[4, 0] == pytest.approx(r.boot_phi[0, 1] - phi[4, 0])  # cut, seat 1
+    assert adv[5, 0] == pytest.approx(r.boot_phi[0, 0] - phi[5, 0])  # cut, seat 0
+    assert adv[3, 1] == pytest.approx(-1.0 - phi[3, 1])
+    unshaped = scenario()
+    unshaped.value = r.value
+    unshaped.boot = r.boot
+    np.testing.assert_allclose(madv, advantages(cast("Rollout", unshaped), 1.0)[2])

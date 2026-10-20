@@ -95,3 +95,44 @@ def phase_slice(map_name: str) -> slice:
                 start = offset + field_offset
                 return slice(start, start + width)
     raise LookupError("the observation has no clock.phase field")
+
+
+@dataclass(frozen=True)
+class TicketFields:
+    """Where the observation's per-ticket features live, and how to undo their scaling.
+
+    `remaining_cost` is cars over the board's train supply and `points` is over the largest
+    ticket's value (`obs.rs`), so `cost * trains` and `points * max_points` recover them.
+    """
+
+    offset: int
+    count: int
+    stride: int
+    held: int
+    connected: int
+    remaining_cost: int
+    is_dead: int
+    points: int
+    trains: float
+    max_points: float
+
+
+@cache
+def ticket_fields(map_name: str) -> TicketFields:
+    for block, count, stride, offset, fields in ttr_rust.obs_spec(map_name):
+        if block == "tickets":
+            at = {name: field_offset for name, field_offset, *_ in fields}
+            data = ttr_rust.board_data(map_name)
+            return TicketFields(
+                offset=offset,
+                count=count,
+                stride=stride,
+                held=at["held"],
+                connected=at["connected"],
+                remaining_cost=at["remaining_cost"],
+                is_dead=at["is_dead"],
+                points=at["points"],
+                trains=float(data["trains_per_player"]),
+                max_points=float(max(points for _, _, points in data["tickets"])),
+            )
+    raise LookupError("the observation has no tickets block")

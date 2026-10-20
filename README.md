@@ -155,6 +155,28 @@ print(state.final_scores())
 Batched play for training is `VecEnv`, which writes observations and masks for every
 environment into caller-owned buffers in one call.
 
+### Training a learned agent
+
+```bash
+uv run ttr train --name scripted --opponents scripted      # PPO against H1-H6, from scratch
+uv run ttr train --name league --opponents league --init runs/<run>/checkpoints/best.pt
+uv run ttr train --opponents frozen:<checkpoint> --steps 30000000   # the exploitability probe
+uv run ttr train --resume runs/<run>                       # `touch runs/<run>/STOP` ends a run
+make tb                                                    # TensorBoard over runs/
+uv run ttr panel runs/<run>/checkpoints/best.pt            # rating against H3, H5 and H6
+uv run ttr arena --agents h3,h5,h6,ppo:runs/<run>/checkpoints/best.pt --blocks 500
+uv run ttr serve --agents h1,h2,h3,h4,h5,h6,ppo:runs/<run>/checkpoints/best.pt
+```
+
+Each run gets its own directory under `runs/`: the manifest (git sha and dirty flag,
+encoder contract, device), the config, `metrics.jsonl` -- the record; TensorBoard renders
+it -- and self-describing checkpoints that refuse to load under a different encoder
+contract. Opponents are scripted tiers chosen where the learner scores about half, a league
+of its own past checkpoints with the tiers kept as anchors, or one frozen checkpoint. Every
+few million steps the agent plays H3, H5 and H6 on fixed seed blocks, both seatings, and
+reads a rating on the scale above. `ppo:<checkpoint>` plays greedily on the CPU anywhere a
+heuristic does: in the arena, on the leaderboard, and across the table in `ttr serve`.
+
 ### On Modal
 
 ```bash
@@ -179,8 +201,10 @@ ticket_to_ride/
               the client draws each city and route (`make layout`)
   engine/     a thin re-export of the Rust engine
   agents/     agent specs and the registry (the heuristics are Rust); search and learned agents
-  rl/         networks, PPO, AlphaZero-style training
-  eval/       paired-seed arena, Bradley-Terry ratings, SPRT, results store
+  rl/         the encoder contract, networks, PPO and its league, checkpoints, learned agents
+  tracking/   run directories and the metrics record (metrics.jsonl, TensorBoard)
+  eval/       paired-seed arena (heuristics in Rust, learned agents on batched VecEnvs),
+              the panel, Bradley-Terry ratings, SPRT, results store
   ui/web/     the game server (`ttr serve`): protocol, views, games, play store, ratings
 web/          the browser client: Svelte + TypeScript, built by Vite into ui/web/static/
 tools/        gen_board.py: RULES.md -> the engine's board data; gen_protocol.py: the web

@@ -26,6 +26,7 @@ from torch import nn
 from ticket_to_ride.eval.lockstep import play_lineup
 from ticket_to_ride.rl import checkpoint, nets
 from ticket_to_ride.rl.encode import Contract
+from ticket_to_ride.rl.shaping import TicketPotential
 
 #: The behaviour probe: this many seed blocks against H3, both seatings, from this root.
 #: Fixed forever -- changing either re-addresses every learned agent in every store.
@@ -112,7 +113,11 @@ class LearnedAgent:
         payload = checkpoint.load(path)
         self.net = checkpoint.model(payload, "cpu")
         self.contract = Contract(**payload["contract"])
-        self.margin_scale = float(payload.get("config", {}).get("margin_scale", 40.0))
+        config = payload.get("config", {})
+        self.margin_scale = float(config.get("margin_scale", 40.0))
+        # Trained with ticket shaping, the value head reads `V - Φ` (rl/shaping.py).
+        shaping = float(config.get("ticket_shaping", 0.0))
+        self.potential = TicketPotential(self.contract.map_name, shaping) if shaping else None
         self.seat = 0
 
     def begin_game(self, seat: int, game_id: int) -> None:  # noqa: ARG002 -- the protocol's
@@ -128,6 +133,8 @@ class LearnedAgent:
         obs = torch.tensor(state.observation(state.current_player()), dtype=torch.float32)
         mask = torch.frombuffer(bytearray(state.legal_action_mask()), dtype=torch.uint8).bool()
         logits, value, margin = self.net(obs[None], mask[None])
+        if self.potential is not None:
+            value = value + self.potential(obs[None])
         return logits[0], float(value[0]), float(margin[0])
 
     def act(self, state: ttr_rust.State) -> int:

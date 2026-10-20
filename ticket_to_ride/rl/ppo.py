@@ -38,6 +38,7 @@ from ticket_to_ride.rl import checkpoint, nets
 from ticket_to_ride.rl.agent import GreedyPolicy
 from ticket_to_ride.rl.encode import KINDS, PHASES, action_kinds, contract, phase_slice
 from ticket_to_ride.rl.league import LEARNER, SCRIPTED, League
+from ticket_to_ride.rl.shaping import TicketPotential
 from ticket_to_ride.tracking import Run
 
 #: The phase index of a turn's main choice, where the action-type mix is read.
@@ -81,6 +82,9 @@ class TrainConfig:
     margin_scale: float = 40.0
     gae_lambda: float = 0.95
     max_grad_norm: float = 1.0
+    #: Potential-based shaping on ticket progress, return units per point of estimated
+    #: ticket settlement (rl/shaping.py; PLAN.md §6.3 scheme B). 0: off.
+    ticket_shaping: float = 0.0
     # -- opponents (rl/league.py)
     opponents: str = "scripted"
     tiers: tuple[str, ...] = ("h1", "h2", "h3", "h4", "h5", "h6")
@@ -222,6 +226,12 @@ class Rollout:
         #: Bootstrap values per (env, seat) for trajectories the rollout cut.
         self.boot = np.zeros((n, 2), dtype=np.float32)
         self.boot_margin = np.zeros((n, 2), dtype=np.float32)
+        #: With ticket shaping: the acting seat's potential at each decision, and each
+        #: seat's where the rollout cut it. `None` without.
+        self.phi: torch.Tensor | None = None
+        self.boot_phi = np.zeros((n, 2), dtype=np.float32)
+        if cfg.ticket_shaping:
+            self.phi = torch.zeros((t, n), device=device)
 
 
 class Collector:
@@ -242,6 +252,7 @@ class Collector:
         self.rows = np.arange(n)
         self.obs = np.zeros((n, env.obs_size), dtype=np.float32)
         self.mask = np.zeros((n, env.n_actions), dtype=np.uint8)
+        self.seat_obs = np.zeros((n, env.obs_size), dtype=np.float32)
         self.observed = False
         #: Per env, per seat: `LEARNER`, `SCRIPTED`, or a frozen pool id.
         self.roles = np.zeros((n, 2), dtype=np.int64)
@@ -250,6 +261,9 @@ class Collector:
         self.kinds = action_kinds(cfg.map)
         self.draw_tickets = KINDS.index("draw_tickets")
         self.trains = int(ttr_rust.board_summary(cfg.map)["trains_per_player"])
+        self.potential = (
+            TicketPotential(cfg.map, cfg.ticket_shaping) if cfg.ticket_shaping else None
+        )
         self.games = Games()
         self.finished = 0
         self.mask_violations = 0
@@ -318,6 +332,8 @@ class Collector:
         rollout.logp[t] = logp
         rollout.value[t] = value
         rollout.vmargin[t] = vmargin
+        if self.potential is not None and rollout.phi is not None:
+            rollout.phi[t] = self.potential(obs)
         chosen = action.cpu().numpy()
         self.timing["network"] += time.perf_counter() - tick
         return chosen
@@ -364,6 +380,16 @@ class Collector:
         rollout.boot[self.rows, 1 - cur] = -v
         rollout.boot_margin[self.rows, cur] = vm
         rollout.boot_margin[self.rows, 1 - cur] = -vm
+        if self.potential is not None:
+            # The value head learns `V - Φ`, so the other seat's shaped value is
+            # `-(V'_cur + Φ_cur) - Φ_other`.
+            for seat in (0, 1):
+                self.env.observe_seat(seat, self.seat_obs)
+                rollout.boot_phi[:, seat] = (
+                    self.potential(torch.from_numpy(self.seat_obs).to(self.device)).cpu().numpy()
+                )
+            phi_cur = rollout.boot_phi[self.rows, cur]
+            rollout.boot[self.rows, 1 - cur] = -(v + phi_cur) - rollout.boot_phi[self.rows, 1 - cur]
         self.timing["network"] += time.perf_counter() - tock
 
     def _finish(self, t: int, rollout: Rollout) -> None:
@@ -433,10 +459,14 @@ def advantages(
 
     Walks the rollout backwards keeping, per (env, seat), the value and advantage of that
     seat's *next* decision; a game's end resets them and leaves each seat's reward pending
-    until its last decision is reached.
+    until its last decision is reached. With ticket shaping, each decision's reward also
+    gains `Φ(next decision) - Φ(this one)`, the next potential being 0 at a game's end
+    (rl/shaping.py); the margin head is never shaped.
     """
     values = rollout.value.cpu().numpy()
     vmargins = rollout.vmargin.cpu().numpy()
+    phi = None if rollout.phi is None else rollout.phi.cpu().numpy()
+    next_phi = rollout.boot_phi.copy()
     t_max, n = values.shape
     adv = np.zeros_like(values)
     madv = np.zeros_like(values)
@@ -450,6 +480,7 @@ def advantages(
         ended = rollout.done[t]
         if ended.any():
             next_v[ended] = 0.0
+            next_phi[ended] = 0.0
             next_m[ended] = 0.0
             next_a[ended] = 0.0
             next_ma[ended] = 0.0
@@ -459,6 +490,9 @@ def advantages(
         s = rollout.seat[t, e]
         reward, pending[e, s] = pending[e, s], 0.0
         reward_m, pending_m[e, s] = pending_m[e, s], 0.0
+        if phi is not None:
+            reward = reward + next_phi[e, s] - phi[t, e]
+            next_phi[e, s] = phi[t, e]
         delta = reward + next_v[e, s] - values[t, e]
         a = delta + lam * next_a[e, s]
         adv[t, e] = a

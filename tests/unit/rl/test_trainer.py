@@ -126,3 +126,10 @@ def test_overrides_parse_by_type_and_refuse_unknown_keys() -> None:
         TrainConfig().with_overrides(["n_env=8"])
     with pytest.raises(ValueError, match="unknown config keys"):
         TrainConfig.from_dict({"nope": 1})
+
+
+def test_ticket_shaping_runs_end_to_end(tmp_path: Path) -> None:
+    path = train(tiny(steps=256, ticket_shaping=0.005, eval_every=0), root=tmp_path)
+    updates = read_metrics(path, "update")
+    assert updates and all(row["policy/mask_violations"] == 0 for row in updates)
+    assert checkpoint.load(path / "checkpoints" / "latest.pt")["config"]["ticket_shaping"] == 0.005
