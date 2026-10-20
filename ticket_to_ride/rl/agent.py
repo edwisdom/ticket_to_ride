@@ -1,0 +1,131 @@
+"""A trained network as a player: batched for matches, one decision at a time for the server.
+
+Both play **greedily** -- the argmax of the masked policy -- so a learned agent is
+deterministic: the web server can rebuild a game by replaying it and assert the bot makes
+the same moves (PLAN.md §14.2), and its behaviour hash means something.
+
+`agents/registry.py` builds these for a `ppo:<checkpoint>` spec, on the CPU (PLAN.md §9:
+evaluation workers run inference on the CPU; for one position at a time it is faster than
+an accelerator's dispatch anyway).
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import ttr_rust
+from torch import nn
+
+from ticket_to_ride.rl import checkpoint, nets
+from ticket_to_ride.rl.encode import Contract
+
+
+class GreedyPolicy:
+    """A network as a `BatchPolicy` (`eval/lockstep.py`): numpy in, numpy out."""
+
+    def __init__(self, net: nn.Module, device: str = "cpu") -> None:
+        self.net = net
+        self.device = device
+
+    @torch.inference_mode()
+    def act_batch(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
+        logits, _, _ = self.net(
+            torch.from_numpy(obs).to(self.device),
+            torch.from_numpy(mask).to(self.device).bool(),
+        )
+        return logits.argmax(-1).cpu().numpy()
+
+
+def load_policy(path: str | Path, device: str = "cpu") -> tuple[GreedyPolicy, dict[str, Any]]:
+    """A checkpoint's greedy policy, and the checkpoint itself."""
+    payload = checkpoint.load(path)
+    return GreedyPolicy(checkpoint.model(payload, device), device), payload
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """`ttr_rust.Candidate`'s shape: a learned agent's view of one action."""
+
+    action: int
+    total: float
+    rule: str | None
+    terms: list[tuple[str, float]]
+    facts: list[tuple[str, float]]
+
+
+@dataclass(frozen=True)
+class Explanation:
+    """`ttr_rust.Explanation`'s shape. A candidate's total is its policy probability, and
+    the context carries the value heads' reading of the position."""
+
+    tier: str
+    seat: int
+    phase: str
+    chosen: int
+    rule: str | None
+    context: list[tuple[str, float]]
+    candidates: list[Candidate] = field(default_factory=list)
+
+
+class LearnedAgent:
+    """A checkpoint behind the interface the web server seats (`registry.Bot`)."""
+
+    def __init__(self, path: str | Path) -> None:
+        payload = checkpoint.load(path)
+        self.net = checkpoint.model(payload, "cpu")
+        self.contract = Contract(**payload["contract"])
+        self.margin_scale = float(payload.get("config", {}).get("margin_scale", 40.0))
+        self.seat = 0
+
+    def begin_game(self, seat: int, game_id: int) -> None:  # noqa: ARG002 -- the protocol's
+        self.seat = seat
+
+    @torch.inference_mode()
+    def _forward(self, state: ttr_rust.State) -> tuple[torch.Tensor, float, float]:
+        if state.observation_size != self.contract.obs_size:
+            raise ValueError(
+                f"this agent plays {self.contract.map_name} ({self.contract.obs_size} "
+                f"observation features), not a {state.observation_size}-feature board"
+            )
+        obs = torch.tensor(state.observation(state.current_player()), dtype=torch.float32)
+        mask = torch.frombuffer(bytearray(state.legal_action_mask()), dtype=torch.uint8).bool()
+        logits, value, margin = self.net(obs[None], mask[None])
+        return logits[0], float(value[0]), float(margin[0])
+
+    def act(self, state: ttr_rust.State) -> int:
+        logits, _, _ = self._forward(state)
+        return int(logits.argmax())
+
+    def explain(self, state: ttr_rust.State, top_k: int = 8) -> Explanation:
+        logits, value, margin = self._forward(state)
+        probs = torch.softmax(logits, -1)
+        legal = int((logits > nets.MASKED / 2).sum())
+        top = torch.topk(probs, min(top_k, legal))
+        candidates = [
+            Candidate(
+                action=int(a),
+                total=float(p),
+                rule=None,
+                terms=[("policy", float(p))],
+                facts=[("logit", float(logits[a]))],
+            )
+            for p, a in zip(top.values, top.indices, strict=True)
+        ]
+        clipped = min(max(margin, -0.999999), 0.999999)
+        return Explanation(
+            tier="ppo",
+            seat=state.current_player(),
+            phase=state.phase_name,
+            chosen=candidates[0].action,
+            rule=None,
+            context=[
+                ("win_probability", (min(max(value, -1.0), 1.0) + 1.0) / 2.0),
+                ("expected_margin", self.margin_scale * math.atanh(clipped)),
+            ],
+            candidates=candidates,
+        )

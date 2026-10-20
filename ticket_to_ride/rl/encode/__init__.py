@@ -1,0 +1,97 @@
+"""What the network reads and writes: the encoder contract, as Rust defines it.
+
+The observation layout and the action layout both live in `ttr-core` (the feature-spec
+table moved there in Phase 3.1, PLAN.md §8.2's note). This module is the one place Python
+reads them, and the contract it reports goes into every checkpoint so that a checkpoint
+trained against one layout refuses to load against another (§2, boundary 2) instead of
+silently playing garbage.
+
+`obs_version` is bumped by hand when a feature's meaning changes; the layout digest also
+catches a reshaped table that nobody remembered to version.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import asdict, dataclass
+from functools import cache
+
+import numpy as np
+import ttr_rust
+
+#: What a chosen action was, for logging. A draw is split by face-up or blind.
+KINDS = ("claim", "draw_faceup", "draw_blind", "draw_tickets", "keep", "pass")
+
+#: The decision phases, in the engine's numbering (`State.phase`): which tickets to keep
+#: from the opening deal, the turn's main choice, the second card of a draw, and which
+#: tickets to keep from a draw. The fifth, game over, has no decisions.
+PHASES = ("initial_keep", "main", "second_draw", "keep")
+
+
+@dataclass(frozen=True)
+class Contract:
+    """What a network was trained to read and write. Equal contracts, compatible nets."""
+
+    map_name: str
+    n_players: int
+    obs_version: int
+    #: The action layout is part of the engine contract (CONTRACT.md); its version is the
+    #: contract's.
+    contract_version: int
+    obs_size: int
+    n_actions: int
+    #: blake2b-128 over the observation spec, so a reshaped table fails loudly even if
+    #: nobody bumped `obs_version`.
+    obs_layout: str
+
+    def to_dict(self) -> dict[str, object]:
+        return asdict(self)
+
+    def mismatch(self, other: Contract) -> list[str]:
+        """The fields on which `other` differs from this one."""
+        mine, theirs = self.to_dict(), other.to_dict()
+        return [f"{k}: {theirs[k]!r} != {mine[k]!r}" for k in mine if mine[k] != theirs[k]]
+
+
+@cache
+def contract(map_name: str, n_players: int = 2) -> Contract:
+    """The running build's contract for a board and table size."""
+    env = ttr_rust.VecEnv(map_name, n_players, 1, 0)
+    layout = json.dumps(ttr_rust.obs_spec(map_name), separators=(",", ":"))
+    return Contract(
+        map_name=map_name,
+        n_players=n_players,
+        obs_version=ttr_rust.obs_version(),
+        contract_version=ttr_rust.contract_version(),
+        obs_size=env.obs_size,
+        n_actions=env.n_actions,
+        obs_layout=hashlib.blake2b(layout.encode(), digest_size=16).hexdigest(),
+    )
+
+
+@cache
+def action_kinds(map_name: str, n_players: int = 2) -> np.ndarray:
+    """`KINDS` index of every action id, decoded by the engine (`Game.decode_action`)."""
+    game = ttr_rust.Game(map_name, n_players)
+    out = np.empty(game.num_distinct_actions, dtype=np.int64)
+    for action in range(game.num_distinct_actions):
+        decoded = game.decode_action(action)
+        kind = decoded.kind
+        if kind == "draw":
+            kind = "draw_blind" if decoded.blind else "draw_faceup"
+        out[action] = KINDS.index(kind)
+    return out
+
+
+@cache
+def phase_slice(map_name: str) -> slice:
+    """Where the observation's phase one-hot lives (the `clock` block's `phase` field)."""
+    for block, _count, _stride, offset, fields in ttr_rust.obs_spec(map_name):
+        if block != "clock":
+            continue
+        for name, field_offset, width, _kind, _doc in fields:
+            if name == "phase":
+                start = offset + field_offset
+                return slice(start, start + width)
+    raise LookupError("the observation has no clock.phase field")

@@ -23,6 +23,8 @@
 
 use rayon::prelude::*;
 
+use crate::arena::{self, GameOutcome};
+use crate::heuristic::probe::Coverage;
 use crate::heuristic::{Heuristic, HeuristicParams, Tier};
 use crate::obs;
 use crate::rng::{Part, Pcg32, stream};
@@ -105,6 +107,11 @@ pub struct VecEnv {
     /// Per environment, per seat: the heuristic playing it, or `None` for the learner.
     /// Empty until [`VecEnv::assign`] is called -- then every seat is the learner's.
     scripted: Vec<Vec<Option<Heuristic>>>,
+    /// Per environment, per seat: what that seat has done this game, learner and scripted
+    /// moves alike -- the arena's counters, so [`VecEnv::outcomes`] reads like its table.
+    coverage: Vec<Vec<Coverage>>,
+    /// Per environment: decisions taken this game, across every seat.
+    decisions: Vec<u32>,
     obs_size: usize,
     n_actions: usize,
 }
@@ -116,6 +123,7 @@ impl VecEnv {
             .map(|i| game.new_initial_state(base_seed + i as u64))
             .collect();
         let obs_size = obs::observation_size(&states[0]);
+        let n_players = states[0].n_players();
         Self {
             n_actions: game.space.n as usize,
             obs_size,
@@ -123,6 +131,8 @@ impl VecEnv {
             next_seed: base_seed + n_envs as u64,
             caches: vec![obs::EncoderCache::new(); n_envs],
             scripted: (0..n_envs).map(|_| Vec::new()).collect(),
+            coverage: vec![vec![Coverage::default(); n_players]; n_envs],
+            decisions: vec![0; n_envs],
             states,
             game,
         }
@@ -173,7 +183,17 @@ impl VecEnv {
             if state.is_terminal() {
                 continue;
             }
-            state.step(action).map_err(|e| (i, e))?;
+            // Counted before the step, which is what `Coverage::record` reads, and only
+            // once the step is known to be legal: an illegal action is reported, not
+            // tallied.
+            let seat = usize::from(state.current_player());
+            let before = self.coverage[i][seat];
+            self.coverage[i][seat].record(state, action);
+            if let Err(e) = state.step(action) {
+                self.coverage[i][seat] = before;
+                return Err((i, e));
+            }
+            self.decisions[i] += 1;
         }
         self.advance_scripted();
         Ok(())
@@ -199,7 +219,15 @@ impl VecEnv {
                 }
             })
             .collect();
-        self.advance_scripted();
+        // Only this environment can have changed: every other one was advanced after the
+        // last step or reset. A training loop reassigns several environments per step, and
+        // a pass over the whole batch each time was most of its bookkeeping.
+        advance(
+            &mut self.states[env],
+            &mut self.scripted[env],
+            &mut self.coverage[env],
+            &mut self.decisions[env],
+        );
     }
 
     /// Step every scripted seat whose turn it is, until each game is over or waiting on the
@@ -209,17 +237,10 @@ impl VecEnv {
         self.states
             .par_iter_mut()
             .zip(self.scripted.par_iter_mut())
-            .for_each(|(state, agents)| {
-                if agents.is_empty() {
-                    return;
-                }
-                while !state.is_terminal() {
-                    let Some(agent) = agents[usize::from(state.current_player())].as_mut() else {
-                        break;
-                    };
-                    let action = agent.act(state);
-                    state.step(action).expect("a heuristic plays legal moves");
-                }
+            .zip(self.coverage.par_iter_mut())
+            .zip(self.decisions.par_iter_mut())
+            .for_each(|(((state, agents), coverage), decisions)| {
+                advance(state, agents, coverage, decisions);
             });
     }
 
@@ -237,6 +258,8 @@ impl VecEnv {
             self.next_seed += 1;
             self.seeds[i] = seed;
             self.states[i] = self.game.new_initial_state(seed);
+            self.coverage[i].fill(Coverage::default());
+            self.decisions[i] = 0;
             for (seat, agent) in self.scripted[i].iter_mut().enumerate() {
                 if let Some(agent) = agent {
                     agent.begin_game(seat, seed);
@@ -263,6 +286,29 @@ impl VecEnv {
                 slot.fill(0.0);
             }
         }
+    }
+
+    /// Every finished game as the arena records one ([`arena::outcome`]), with the index
+    /// of its environment: score breakdown, rank, return, trains and cards left, and each
+    /// seat's action counts. A seat's `agent` is the seat itself and `rotation` is 0 --
+    /// who sat where is the caller's to know. Read it *before* [`VecEnv::auto_reset`].
+    pub fn outcomes(&mut self) -> Vec<(usize, GameOutcome)> {
+        let seats: Vec<u16> = (0..self.states[0].n_players() as u16).collect();
+        let mut out = Vec::new();
+        for (i, state) in self.states.iter_mut().enumerate() {
+            if state.is_terminal() {
+                let record = arena::outcome(
+                    state,
+                    &seats,
+                    &self.coverage[i],
+                    self.seeds[i],
+                    0,
+                    self.decisions[i],
+                );
+                out.push((i, record));
+            }
+        }
+        out
     }
 
     /// Final scores for finished games, zero for the rest: `len() * n_players`.
@@ -361,6 +407,28 @@ impl VecEnv {
         for (slot, state) in out.iter_mut().zip(&self.states) {
             *slot = u8::from(state.is_terminal());
         }
+    }
+}
+
+/// One environment's scripted seats move until its game is over or a learner is to move.
+fn advance(
+    state: &mut State,
+    agents: &mut [Option<Heuristic>],
+    coverage: &mut [Coverage],
+    decisions: &mut u32,
+) {
+    if agents.is_empty() {
+        return;
+    }
+    while !state.is_terminal() {
+        let seat = usize::from(state.current_player());
+        let Some(agent) = agents[seat].as_mut() else {
+            break;
+        };
+        let action = agent.act(state);
+        coverage[seat].record(state, action);
+        *decisions += 1;
+        state.step(action).expect("a heuristic plays legal moves");
     }
 }
 
@@ -592,6 +660,92 @@ mod tests {
                 assert_eq!(returns[2 * i..2 * i + 2], [want[0] as f32, want[1] as f32]);
                 assert_eq!(&scores[2 * i..2 * i + 2], &scoring::final_scores(state)[..]);
             }
+        }
+    }
+
+    #[test]
+    fn outcomes_read_exactly_like_the_arena_table() {
+        // The same agents on the same seeds play the same games, and each is recorded by
+        // the arena's own code (`arena::outcome`): one implementation of the table, so a
+        // learned agent's games and a heuristic's land in the store alike.
+        let g = game("mini", 2);
+        let spec = |tier| arena::AgentSpec {
+            tier,
+            params: HeuristicParams::default(),
+            seed: 0,
+        };
+        let want = arena::run(&g, &[spec(Tier::H2), spec(Tier::H3)], &[0, 1], 50, 4, 1);
+        let mut env = VecEnv::new(g, 4, 50);
+        for i in 0..env.len() {
+            env.assign(i, &[Seat::Scripted(Tier::H2), Seat::Scripted(Tier::H3)]);
+        }
+        let got = env.outcomes();
+        assert_eq!(got.len(), 4, "scripted seats play every game to its end");
+        for (i, record) in got {
+            let arena = want
+                .iter()
+                .find(|o| o.block_seed == 50 + i as u64 && o.rotation == 0)
+                .expect("the arena played this block");
+            let key = |o: &GameOutcome| (o.block_seed, o.turns, o.decisions, o.final_hash);
+            assert_eq!(key(&record), key(arena), "env {i}");
+            for (a, b) in record.seats.iter().zip(&arena.seats) {
+                let row = |s: &arena::SeatOutcome| {
+                    (
+                        s.agent,
+                        s.score,
+                        s.rank,
+                        s.tickets_kept,
+                        s.tickets_made,
+                        s.trains_left,
+                        s.cards_left,
+                        s.routes_claimed,
+                        s.longest_bonus,
+                        s.coverage,
+                    )
+                };
+                assert_eq!(row(a), row(b), "env {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn learner_moves_are_counted_and_a_reset_clears_the_count() {
+        let mut env = VecEnv::new(game("mini", 2), 3, 21);
+        for i in 0..env.len() {
+            env.assign(i, &[Seat::Learner, Seat::Scripted(Tier::H1)]);
+        }
+        let mut rng = policy_stream(21);
+        for round in 0..2 {
+            let mut learner_moves = [0u32; 3];
+            while !env.states().iter().all(State::is_terminal) {
+                let actions: Vec<u16> = env
+                    .states()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, s)| match s.sample_legal(&mut rng) {
+                        Some(a) => {
+                            learner_moves[i] += 1;
+                            a
+                        }
+                        None => 0,
+                    })
+                    .collect();
+                env.step(&actions).unwrap();
+            }
+            for (i, record) in env.outcomes() {
+                let learner = record.seats[0].coverage;
+                let scripted = record.seats[1].coverage;
+                assert_eq!(
+                    learner.decisions, learner_moves[i],
+                    "round {round}, env {i}"
+                );
+                assert_eq!(learner.decisions + scripted.decisions, record.decisions);
+                assert!(
+                    learner.keep >= 1 && scripted.keep >= 1,
+                    "both keep opening tickets"
+                );
+            }
+            assert_eq!(env.auto_reset(), 3);
         }
     }
 

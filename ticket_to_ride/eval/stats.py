@@ -286,6 +286,28 @@ def cycle_fraction(wins: np.ndarray) -> float:
     return cycles / total if total else 0.0
 
 
+def bootstrap_mean(
+    block_scores: np.ndarray,
+    resamples: int = 1000,
+    alpha: float = 0.05,
+    seed: int = 0,
+) -> tuple[float, float, float]:
+    """`(mean, lo, hi)` of per-block scores, with a percentile interval from resampling
+    **blocks**: `block_scores[b]` is already the mean over block `b`'s rotations, so the
+    resampled unit is the one that is i.i.d."""
+    scores = np.asarray(block_scores, dtype=np.float64)
+    nan = float("nan")
+    if scores.size == 0:
+        return nan, nan, nan
+    mean = float(scores.mean())
+    if resamples <= 0:
+        return mean, nan, nan
+    rng = np.random.default_rng(seed)
+    draws = scores[rng.integers(0, scores.size, size=(resamples, scores.size))].mean(axis=1)
+    lo, hi = np.percentile(draws, [100 * alpha / 2, 100 * (1 - alpha / 2)])
+    return mean, float(lo), float(hi)
+
+
 def seat_advantage(
     block_of_game: np.ndarray,
     seat_scores: np.ndarray,

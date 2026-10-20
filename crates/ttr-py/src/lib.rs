@@ -793,6 +793,17 @@ impl PyVecEnv {
             .collect()
     }
 
+    /// Every finished game as the arena records one: `(envs, games, seats)`, where
+    /// `envs[g]` is game `g`'s environment and the tables are `run_arena`'s, `agent` holding
+    /// the seat and `rotation` 0 -- who sat where is the caller's to know. Read before
+    /// `auto_reset`.
+    fn outcomes(&mut self) -> (Vec<usize>, PyArenaGames, PyArenaSeats) {
+        let n_players = self.n_players();
+        let (envs, records): (Vec<usize>, Vec<_>) = self.inner.outcomes().into_iter().unzip();
+        let (games, seats) = arena_tables(&records, n_players, 0.0);
+        (envs, games, seats)
+    }
+
     fn __repr__(&self) -> String {
         format!(
             "<ttr_rust.VecEnv {} envs, obs={}, actions={}>",
@@ -1242,6 +1253,16 @@ fn run_arena(
         (out, start.elapsed().as_secs_f64())
     });
 
+    Ok(arena_tables(&out, n_players, seconds))
+}
+
+/// The arena's two columnar tables, from its games or a `VecEnv`'s. One builder, so a
+/// learned agent's games come back in exactly the shape heuristic games do.
+fn arena_tables(
+    out: &[ttr_core::arena::GameOutcome],
+    n_players: usize,
+    seconds: f64,
+) -> (PyArenaGames, PyArenaSeats) {
     let rows = out.len() * n_players;
     let mut games = PyArenaGames {
         block_seed: Vec::with_capacity(out.len()),
@@ -1315,7 +1336,7 @@ fn run_arena(
             seats.n_pass.push(c.pass);
         }
     }
-    Ok((games, seats))
+    (games, seats)
 }
 
 /// The frozen-contract version this build implements (docs/CONTRACT.md).

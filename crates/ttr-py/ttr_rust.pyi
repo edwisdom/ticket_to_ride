@@ -318,6 +318,10 @@ class VecEnv:
         """Fill `out` (`n_envs * n_players * n_tickets` bytes): 0 none, 1 open, 2 done."""
 
     def finished_games(self) -> list[tuple[int, int, list[int]]]: ...
+    def outcomes(self) -> tuple[list[int], ArenaGames, ArenaSeats]:
+        """Every finished game as the arena records one: `(envs, games, seats)`, `envs[g]`
+        being game `g`'s environment. `agent` holds the seat and `rotation` is 0. Read
+        before `auto_reset`."""
 
 def board_names() -> list[str]: ...
 def board_summary(map_name: str = ...) -> dict[str, Any]:

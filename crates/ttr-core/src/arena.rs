@@ -29,7 +29,7 @@ use crate::heuristic::params::HeuristicParams;
 use crate::heuristic::policy::{Heuristic, Tier};
 use crate::heuristic::probe::Coverage;
 use crate::scoring::{competition_ranks, returns, score_breakdown};
-use crate::state::Game;
+use crate::state::{Game, State};
 
 /// One competitor: a tier, its constants, and the root of its own random stream.
 #[derive(Clone, Copy, Debug)]
@@ -155,8 +155,26 @@ fn play_one(
             .expect("a heuristic played an illegal action");
     }
 
-    let breakdown = score_breakdown(&mut state);
-    let rets = returns(&mut state);
+    outcome(&mut state, &at, &coverage, block_seed, rotation, decisions)
+}
+
+/// What a finished game came to, seat by seat: the arena's record of it.
+///
+/// `at[s]` is whoever sat in seat `s`, as an index into the caller's agent list, and
+/// `coverage[s]` is what that seat did. Public so [`crate::vecenv::VecEnv`] records the
+/// games it plays exactly as the arena records its own -- one implementation of the table,
+/// so a learned agent's games and a heuristic's land in the store identically.
+pub fn outcome(
+    state: &mut State,
+    at: &[u16],
+    coverage: &[Coverage],
+    block_seed: u64,
+    rotation: u8,
+    decisions: u32,
+) -> GameOutcome {
+    let seats = state.n_players();
+    let breakdown = score_breakdown(state);
+    let rets = returns(state);
     let ranks = competition_ranks(&breakdown);
     let board = state.board;
 

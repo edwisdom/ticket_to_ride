@@ -1,0 +1,951 @@
+"""PPO on Ticket to Ride (Phase 6.0): masked categorical policy, per-seat GAE, one process.
+
+    uv run ttr train --name scripted --opponents scripted
+    uv run ttr train --name league --opponents league --init runs/<run>/checkpoints/best.pt
+    uv run ttr train --name probe --opponents frozen:runs/<run>/checkpoints/best.pt --steps 30000000
+    uv run ttr train --resume runs/<run>
+
+The loop (PLAN.md §7.1, §9): every step, Rust observes every environment and Python runs
+the learner's network once over the batch; scripted opponents move inside Rust between
+steps, frozen opponents are run by their own networks on their rows, and self-play games
+put the learner in both seats. A rollout is `horizon` steps of `n_envs` environments; only
+the learner's decisions are kept.
+
+**Per-seat GAE.** A seat's trajectory is its own decisions, in order: the moves made in
+between (by a heuristic, a frozen network, or the learner in the other seat) are part of
+the environment as that seat sees it. Rewards are terminal -- the seat's return, and for
+the `V_margin` head `tanh(margin / margin_scale)` -- and land on the seat's last decision
+of the game. A trajectory cut by the end of the rollout is bootstrapped from the value of
+the current position, negated when the other seat is to move (two seats, zero-sum).
+`gamma` is 1 (PLAN.md §6.3).
+
+Everything written goes through `tracking.Run`: `metrics.jsonl` is the record and
+TensorBoard a view of it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from dataclasses import asdict, dataclass, field, fields
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import torch
+import ttr_rust
+
+from ticket_to_ride.config.device import resolve_device
+from ticket_to_ride.eval import panel
+from ticket_to_ride.rl import checkpoint, nets
+from ticket_to_ride.rl.agent import GreedyPolicy
+from ticket_to_ride.rl.encode import KINDS, PHASES, action_kinds, contract, phase_slice
+from ticket_to_ride.rl.league import LEARNER, SCRIPTED, League
+from ticket_to_ride.tracking import Run
+
+#: The phase index of a turn's main choice, where the action-type mix is read.
+MAIN = PHASES.index("main")
+
+#: Training game seeds start at a multiple of this, clear of the evaluation decks.
+TRAIN_SEEDS = 10_000_000_000
+
+
+@dataclass
+class TrainConfig:
+    name: str = "ppo"
+    map: str = "usa"
+    seed: int = 0
+    device: str = "auto"
+    #: Stop after this many learner steps, minutes, or evaluations without a new best
+    #: rating (0: no limit). Whichever comes first.
+    steps: int = 0
+    minutes: float = 0.0
+    patience: int = 0
+    #: Start from these weights (a checkpoint); the optimizer starts fresh.
+    init: str = ""
+    # -- environments
+    n_envs: int = 512
+    horizon: int = 64
+    # -- network
+    hidden: tuple[int, ...] = (512, 512)
+    # -- PPO
+    lr: float = 3e-4
+    lr_final: float = 3e-4
+    entropy: float = 0.01
+    entropy_final: float = 0.01
+    #: Cosine annealing of `lr` and `entropy` to their finals over this many steps (0: off).
+    anneal_steps: int = 0
+    epochs: int = 2
+    minibatches: int = 4
+    clip: float = 0.2
+    value_coef: float = 0.5
+    #: Weight of the `V_margin` auxiliary loss (PLAN.md §6.3), relative to the policy loss.
+    margin_coef: float = 0.3
+    margin_scale: float = 40.0
+    gae_lambda: float = 0.95
+    max_grad_norm: float = 1.0
+    # -- opponents (rl/league.py)
+    opponents: str = "scripted"
+    tiers: tuple[str, ...] = ("h1", "h2", "h3", "h4", "h5", "h6")
+    tier_floor: float = 0.01
+    score_ema: float = 0.005
+    league_self: float = 0.5
+    league_past: float = 0.35
+    pool_size: int = 30
+    active_opponents: int = 4
+    snapshot_every: int = 10_000_000
+    refresh_every: int = 10
+    #: How frozen opponents choose: `sample`, or `greedy`. Empty: greedy for the
+    #: exploitability probe (the target as it is deployed), sampling for league members.
+    frozen_mode: str = ""
+    # -- evaluation (eval/panel.py)
+    eval_every: int = 5_000_000
+    eval_blocks: int = 256
+    eval_panel: tuple[str, ...] = ("h3", "h5", "h6")
+    eval_seed_root: int = 1_000_000_000
+    panel_blocks: int = 2000
+    # -- checkpoints
+    checkpoint_minutes: float = 15.0
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> TrainConfig:
+        known = {f.name: f for f in fields(cls)}
+        unknown = set(data) - set(known)
+        if unknown:
+            raise ValueError(f"unknown config keys: {sorted(unknown)}")
+        out: dict[str, Any] = {}
+        for key, value in data.items():
+            default = known[key].default
+            out[key] = tuple(value) if isinstance(default, tuple) else value
+        return cls(**out)
+
+    def with_overrides(self, pairs: list[str]) -> TrainConfig:
+        """`key=value` overrides, parsed by each field's type."""
+        data = asdict(self)
+        for pair in pairs:
+            key, sep, text = pair.partition("=")
+            if not sep or key not in data:
+                raise ValueError(f"bad override {pair!r}: write key=value for a config key")
+            current = data[key]
+            if isinstance(current, tuple):
+                data[key] = tuple(type(current[0])(v) for v in text.split(",") if v)
+            elif isinstance(current, bool):
+                data[key] = text.lower() in {"1", "true", "yes"}
+            else:
+                data[key] = type(current)(text)
+        return TrainConfig.from_dict(data)
+
+
+@dataclass
+class Progress:
+    """Counters that survive a resume."""
+
+    steps: int = 0
+    updates: int = 0
+    games: int = 0
+    seconds: float = 0.0
+    best_elo: float = -math.inf
+    evals_since_best: int = 0
+    last_eval_step: int = 0
+    last_snapshot_step: int = 0
+    rating: dict[str, float] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Rollouts
+# ---------------------------------------------------------------------------
+
+
+class Games:
+    """Finished games' statistics, accumulated between updates, per opponent label."""
+
+    #: Columns of one row: one learner seat's game.
+    COLUMNS = (
+        "score",
+        "win",
+        "margin",
+        "tickets_kept",
+        "tickets_made",
+        "tickets_failed",
+        "ticket_draws",
+        "ticket_points",
+        "points_per_train",
+        "longest",
+        "trains_left",
+        "turns",
+    )
+
+    def __init__(self) -> None:
+        self.labels: list[str] = []
+        self.rows: list[np.ndarray] = []
+
+    def add(self, labels: list[str], rows: np.ndarray) -> None:
+        self.labels.extend(labels)
+        self.rows.append(rows)
+
+    def metrics(self) -> dict[str, float]:
+        out: dict[str, float] = {}
+        if not self.labels:
+            return out
+        table = np.concatenate(self.rows)
+        labels = np.array(self.labels)
+        out["games/count"] = float(len(table))
+        for i, name in enumerate(self.COLUMNS):
+            out[f"games/{name}"] = float(table[:, i].mean())
+        for label in sorted(set(self.labels)):
+            part = table[labels == label]
+            out[f"games/vs_{label}/count"] = float(len(part))
+            out[f"games/vs_{label}/score"] = float(part[:, 0].mean())
+            out[f"games/vs_{label}/win"] = float(part[:, 1].mean())
+            out[f"games/vs_{label}/margin"] = float(part[:, 2].mean())
+        return out
+
+
+class Rollout:
+    """`horizon` steps of every environment, the learner's decisions marked `valid`."""
+
+    def __init__(self, cfg: TrainConfig, env: ttr_rust.VecEnv, device: str) -> None:
+        t, n = cfg.horizon, cfg.n_envs
+        obs_size, n_actions = env.obs_size, env.n_actions
+        self.obs = torch.zeros((t, n, obs_size), device=device)
+        self.mask = torch.zeros((t, n, n_actions), dtype=torch.bool, device=device)
+        self.act = torch.zeros((t, n), dtype=torch.long, device=device)
+        self.logp = torch.zeros((t, n), device=device)
+        self.value = torch.zeros((t, n), device=device)
+        self.vmargin = torch.zeros((t, n), device=device)
+        self.valid = np.zeros((t, n), dtype=bool)
+        self.seat = np.zeros((t, n), dtype=np.int64)
+        self.done = np.zeros((t, n), dtype=bool)
+        #: At a step where a game ended, each seat's return and margin target.
+        self.ret = np.zeros((t, n, 2), dtype=np.float32)
+        self.marg = np.zeros((t, n, 2), dtype=np.float32)
+        #: Bootstrap values per (env, seat) for trajectories the rollout cut.
+        self.boot = np.zeros((n, 2), dtype=np.float32)
+        self.boot_margin = np.zeros((n, 2), dtype=np.float32)
+
+
+class Collector:
+    """Steps the environments and fills rollouts."""
+
+    def __init__(
+        self,
+        cfg: TrainConfig,
+        env: ttr_rust.VecEnv,
+        league: League,
+        device: str,
+    ) -> None:
+        self.cfg = cfg
+        self.env = env
+        self.league = league
+        self.device = device
+        n = cfg.n_envs
+        self.rows = np.arange(n)
+        self.obs = np.zeros((n, env.obs_size), dtype=np.float32)
+        self.mask = np.zeros((n, env.n_actions), dtype=np.uint8)
+        self.observed = False
+        #: Per env, per seat: `LEARNER`, `SCRIPTED`, or a frozen pool id.
+        self.roles = np.zeros((n, 2), dtype=np.int64)
+        self.labels = [""] * n
+        self.ticket_draws = np.zeros((n, 2), dtype=np.int64)
+        self.kinds = action_kinds(cfg.map)
+        self.draw_tickets = KINDS.index("draw_tickets")
+        self.trains = int(ttr_rust.board_summary(cfg.map)["trains_per_player"])
+        self.games = Games()
+        self.finished = 0
+        self.mask_violations = 0
+        self.timing = dict.fromkeys(("env", "network", "bookkeeping"), 0.0)
+        for e in range(n):
+            self._assign(e)
+
+    def _assign(self, e: int) -> None:
+        label, role = self.league.draw()
+        seat = int(self.league.rng.integers(2))
+        roles = [LEARNER, LEARNER]
+        if role != LEARNER:
+            roles[1 - seat] = role
+        self.roles[e] = roles
+        self.labels[e] = label
+        names = [label if r == SCRIPTED else "learner" for r in roles]
+        self.env.assign(e, names)
+        self.observed = False
+
+    def _frozen(self, logits: torch.Tensor) -> torch.Tensor:
+        greedy = self.cfg.frozen_mode == "greedy" or (
+            not self.cfg.frozen_mode and self.cfg.opponents.startswith("frozen:")
+        )
+        return logits.argmax(-1) if greedy else nets.sample(logits)
+
+    @torch.no_grad()
+    def collect(self, net: torch.nn.Module, rollout: Rollout) -> None:
+        rollout.done[:] = False
+        for t in range(self.cfg.horizon):
+            cur, role = self._observe()
+            chosen = self._decide(net, rollout, t, role)
+            self._advance(rollout, t, cur, role, chosen)
+        self._bootstrap(net, rollout)
+
+    def _observe(self) -> tuple[np.ndarray, np.ndarray]:
+        """Every environment's observation and mask; who is to move, and in what role."""
+        tick = time.perf_counter()
+        if not self.observed:
+            self.env.observe_current(self.obs)
+            self.env.legal_masks(self.mask)
+        self.observed = False
+        cur = np.frombuffer(self.env.current_players(), dtype=np.uint8).astype(np.int64)
+        self.timing["env"] += time.perf_counter() - tick
+        return cur, self.roles[self.rows, cur]
+
+    def _decide(
+        self, net: torch.nn.Module, rollout: Rollout, t: int, role: np.ndarray
+    ) -> np.ndarray:
+        """The learner's network over the whole batch, frozen opponents over their rows."""
+        tick = time.perf_counter()
+        device = self.device
+        obs = torch.from_numpy(self.obs).to(device)
+        mask = torch.from_numpy(self.mask).to(device).bool()
+        logits, value, vmargin = net(obs, mask)
+        action = nets.sample(logits)
+        logp = torch.log_softmax(logits, -1).gather(1, action[:, None]).squeeze(1)
+        frozen = role > 0
+        if frozen.any():
+            for uid in np.unique(role[frozen]):
+                rows = torch.from_numpy(np.flatnonzero(role == uid)).to(device)
+                theirs, _, _ = self.league.net(int(uid))(obs[rows], mask[rows])
+                action[rows] = self._frozen(theirs)
+        rollout.obs[t] = obs
+        rollout.mask[t] = mask
+        rollout.act[t] = action
+        rollout.logp[t] = logp
+        rollout.value[t] = value
+        rollout.vmargin[t] = vmargin
+        chosen = action.cpu().numpy()
+        self.timing["network"] += time.perf_counter() - tick
+        return chosen
+
+    def _advance(
+        self, rollout: Rollout, t: int, cur: np.ndarray, role: np.ndarray, chosen: np.ndarray
+    ) -> None:
+        """Step every environment; settle and replace the games that ended."""
+        tick = time.perf_counter()
+        learner = role == LEARNER
+        rollout.valid[t] = learner
+        rollout.seat[t] = cur
+        self.mask_violations += int((self.mask[self.rows, chosen] == 0).sum())
+        tickets = learner & (self.kinds[chosen] == self.draw_tickets)
+        self.ticket_draws[self.rows[tickets], cur[tickets]] += 1
+        self.env.step(chosen.tolist())
+        flags = np.frombuffer(self.env.terminal_flags(), dtype=np.uint8).astype(bool)
+        tock = time.perf_counter()
+        self.timing["env"] += tock - tick
+        if flags.any():
+            rollout.done[t] = flags
+            self._finish(t, rollout)
+            tick = time.perf_counter()
+            self.timing["bookkeeping"] += tick - tock
+            self.env.auto_reset()
+            self.timing["env"] += time.perf_counter() - tick
+
+    def _bootstrap(self, net: torch.nn.Module, rollout: Rollout) -> None:
+        """The value of where every trajectory was cut: the acting seat's value, and its
+        negation for the other seat (two seats, zero-sum)."""
+        tick = time.perf_counter()
+        self.env.observe_current(self.obs)
+        self.env.legal_masks(self.mask)
+        self.observed = True
+        cur = np.frombuffer(self.env.current_players(), dtype=np.uint8).astype(np.int64)
+        tock = time.perf_counter()
+        self.timing["env"] += tock - tick
+        _, value, vmargin = net(
+            torch.from_numpy(self.obs).to(self.device),
+            torch.from_numpy(self.mask).to(self.device).bool(),
+        )
+        v, vm = value.cpu().numpy(), vmargin.cpu().numpy()
+        rollout.boot[self.rows, cur] = v
+        rollout.boot[self.rows, 1 - cur] = -v
+        rollout.boot_margin[self.rows, cur] = vm
+        rollout.boot_margin[self.rows, 1 - cur] = -vm
+        self.timing["network"] += time.perf_counter() - tock
+
+    def _finish(self, t: int, rollout: Rollout) -> None:
+        """Rewards, statistics and fresh opponents for the games that just ended."""
+        envs, games, seats = self.env.outcomes()
+        if not envs:
+            return
+        e = np.asarray(envs, dtype=np.int64)
+        n = len(e)
+
+        def column(values: bytes | list[int] | list[float]) -> np.ndarray:
+            data = list(values) if isinstance(values, bytes) else values
+            return np.asarray(data, dtype=np.float64).reshape(n, 2)
+
+        points = column(seats.score)
+        rank = column(seats.rank)
+        kept, made = column(seats.tickets_kept), column(seats.tickets_made)
+        ticket_points, bonus = column(seats.ticket_points), column(seats.longest_bonus)
+        trains_left = column(seats.trains_left)
+        margin = points - points[:, ::-1]
+        rollout.ret[t, e] = column(seats.ret)
+        rollout.marg[t, e] = np.tanh(margin / self.cfg.margin_scale)
+        score = np.where(rank < rank[:, ::-1], 1.0, np.where(rank > rank[:, ::-1], 0.0, 0.5))
+
+        roles = self.roles[e]
+        g, s = np.nonzero(roles == LEARNER)
+        routes = points - ticket_points - bonus
+        used = np.maximum(self.trains - trains_left, 1.0)
+        rows = np.stack(
+            [
+                score[g, s],
+                (score[g, s] == 1.0).astype(np.float64),
+                margin[g, s],
+                kept[g, s],
+                made[g, s],
+                kept[g, s] - made[g, s],
+                self.ticket_draws[e[g], s].astype(np.float64),
+                ticket_points[g, s],
+                routes[g, s] / used[g, s],
+                (bonus[g, s] > 0).astype(np.float64),
+                trains_left[g, s],
+                np.asarray(list(games.turns), dtype=np.float64)[g],
+            ],
+            axis=1,
+        )
+        self.games.add([self.labels[i] for i in e[g]], rows)
+        # The opponent's score estimate, from games with one learner seat (not self-play).
+        for i in np.flatnonzero((roles == LEARNER).sum(axis=1) == 1):
+            mine = int(np.flatnonzero(roles[i] == LEARNER)[0])
+            label = self.labels[e[i]]
+            self.league.record(label, int(roles[i, 1 - mine]), float(score[i, mine]))
+        self.ticket_draws[e] = 0
+        for env_index in e:
+            self._assign(int(env_index))
+        self.finished += n
+
+
+# ---------------------------------------------------------------------------
+# Advantages and the update
+# ---------------------------------------------------------------------------
+
+
+def advantages(
+    rollout: Rollout, lam: float
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Per-seat GAE (gamma 1) for both heads: `(adv, returns, margin_adv, margin_returns)`.
+
+    Walks the rollout backwards keeping, per (env, seat), the value and advantage of that
+    seat's *next* decision; a game's end resets them and leaves each seat's reward pending
+    until its last decision is reached.
+    """
+    values = rollout.value.cpu().numpy()
+    vmargins = rollout.vmargin.cpu().numpy()
+    t_max, n = values.shape
+    adv = np.zeros_like(values)
+    madv = np.zeros_like(values)
+    next_v = rollout.boot.copy()
+    next_m = rollout.boot_margin.copy()
+    next_a = np.zeros((n, 2), dtype=np.float32)
+    next_ma = np.zeros((n, 2), dtype=np.float32)
+    pending = np.zeros((n, 2), dtype=np.float32)
+    pending_m = np.zeros((n, 2), dtype=np.float32)
+    for t in reversed(range(t_max)):
+        ended = rollout.done[t]
+        if ended.any():
+            next_v[ended] = 0.0
+            next_m[ended] = 0.0
+            next_a[ended] = 0.0
+            next_ma[ended] = 0.0
+            pending[ended] = rollout.ret[t, ended]
+            pending_m[ended] = rollout.marg[t, ended]
+        e = np.flatnonzero(rollout.valid[t])
+        s = rollout.seat[t, e]
+        reward, pending[e, s] = pending[e, s], 0.0
+        reward_m, pending_m[e, s] = pending_m[e, s], 0.0
+        delta = reward + next_v[e, s] - values[t, e]
+        a = delta + lam * next_a[e, s]
+        adv[t, e] = a
+        next_v[e, s] = values[t, e]
+        next_a[e, s] = a
+        delta_m = reward_m + next_m[e, s] - vmargins[t, e]
+        am = delta_m + lam * next_ma[e, s]
+        madv[t, e] = am
+        next_m[e, s] = vmargins[t, e]
+        next_ma[e, s] = am
+    return adv, adv + values, madv, madv + vmargins
+
+
+def explained_variance(predicted: np.ndarray, target: np.ndarray) -> float:
+    var = float(np.var(target))
+    return float("nan") if var == 0 else 1.0 - float(np.var(target - predicted)) / var
+
+
+class Learner:
+    """The network, its optimizer, and one PPO update per rollout."""
+
+    def __init__(self, cfg: TrainConfig, net: torch.nn.Module, device: str) -> None:
+        self.cfg = cfg
+        self.net = net
+        self.device = device
+        self.optim = torch.optim.Adam(net.parameters(), lr=cfg.lr, eps=1e-5)
+        kinds = torch.from_numpy(action_kinds(cfg.map)).to(device)
+        self.kind_onehot = torch.nn.functional.one_hot(kinds, len(KINDS)).float()
+        self.phases = phase_slice(cfg.map)
+
+    def schedule(self, steps: int) -> tuple[float, float]:
+        """`(lr, entropy coefficient)` at `steps`: cosine from start to final."""
+        cfg = self.cfg
+        if cfg.anneal_steps <= 0:
+            return cfg.lr, cfg.entropy
+        frac = min(steps / cfg.anneal_steps, 1.0)
+        w = 0.5 * (1.0 + math.cos(math.pi * frac))
+        return (
+            cfg.lr_final + (cfg.lr - cfg.lr_final) * w,
+            cfg.entropy_final + (cfg.entropy - cfg.entropy_final) * w,
+        )
+
+    def update(self, rollout: Rollout, steps: int, rng: np.random.Generator) -> dict[str, float]:
+        """`epochs` passes of `minibatches` shuffled slices of the learner's decisions."""
+        cfg = self.cfg
+        lr, ent_coef = self.schedule(steps)
+        for group in self.optim.param_groups:
+            group["lr"] = lr
+        batch, stats = self._batch(rollout)
+        stats |= {"train/lr": lr, "train/entropy_coef": ent_coef}
+        m = len(batch.rows)
+        size = max(1, m // cfg.minibatches)
+        diag = Diagnostics(self.device)
+        for epoch in range(cfg.epochs):
+            order = torch.from_numpy(rng.permutation(m)).to(self.device)
+            for start in range(0, size * cfg.minibatches, size):
+                self._minibatch(batch, order[start : start + size], ent_coef, diag, epoch == 0)
+        stats |= diag.summary()
+        taken = np.bincount(batch.kinds_taken, minlength=len(KINDS))
+        for i, kind in enumerate(KINDS):
+            stats[f"actions/{kind}"] = float(taken[i] / max(m, 1))
+        return stats
+
+    def _batch(self, rollout: Rollout) -> tuple[Batch, dict[str, float]]:
+        """The learner's decisions with their advantages and targets, on the device."""
+        adv, ret, _, mret = advantages(rollout, self.cfg.gae_lambda)
+        valid = np.flatnonzero(rollout.valid.reshape(-1))
+        values = rollout.value.cpu().numpy().reshape(-1)[valid]
+        vmargins = rollout.vmargin.cpu().numpy().reshape(-1)[valid]
+        acts = rollout.act.view(-1).cpu().numpy()[valid]
+        stats = {
+            "train/explained_variance": explained_variance(values, ret.reshape(-1)[valid]),
+            "train/explained_variance_margin": explained_variance(
+                vmargins, mret.reshape(-1)[valid]
+            ),
+            "train/value_mean": float(values.mean()),
+            "train/samples": float(len(valid)),
+        }
+        device = self.device
+        idx = torch.from_numpy(valid).to(device)
+        a = torch.from_numpy(adv.reshape(-1)[valid]).to(device)
+        batch = Batch(
+            rows=idx,
+            obs=rollout.obs.view(-1, rollout.obs.shape[-1]),
+            mask=rollout.mask.view(-1, rollout.mask.shape[-1]),
+            act=rollout.act.view(-1)[idx],
+            old_logp=rollout.logp.view(-1)[idx],
+            adv=(a - a.mean()) / (a.std() + 1e-8),
+            ret=torch.from_numpy(ret.reshape(-1)[valid]).to(device),
+            mret=torch.from_numpy(mret.reshape(-1)[valid]).to(device),
+            kinds_taken=action_kinds(self.cfg.map)[acts],
+        )
+        return batch, stats
+
+    def _minibatch(
+        self, batch: Batch, sel: torch.Tensor, ent_coef: float, diag: Diagnostics, first: bool
+    ) -> None:
+        cfg, net = self.cfg, self.net
+        rows = batch.rows[sel]
+        obs = batch.obs[rows]
+        logits, value, vmargin = net(obs, batch.mask[rows])
+        logp_all = torch.log_softmax(logits, -1)
+        log_ratio = logp_all.gather(1, batch.act[sel][:, None]).squeeze(1) - batch.old_logp[sel]
+        ratio = log_ratio.exp()
+        a = batch.adv[sel]
+        pg = -torch.min(ratio * a, ratio.clamp(1 - cfg.clip, 1 + cfg.clip) * a).mean()
+        v_loss = (value - batch.ret[sel]).pow(2).mean()
+        m_loss = (vmargin - batch.mret[sel]).pow(2).mean()
+        probs = logp_all.exp()
+        entropy = -(probs * logp_all).sum(-1)
+        loss = pg + cfg.value_coef * v_loss + cfg.margin_coef * m_loss - ent_coef * entropy.mean()
+        self.optim.zero_grad(set_to_none=True)
+        loss.backward()
+        norm = torch.nn.utils.clip_grad_norm_(
+            net.parameters(), cfg.max_grad_norm if cfg.max_grad_norm > 0 else math.inf
+        )
+        self.optim.step()
+        with torch.no_grad():
+            diag.add(
+                torch.stack(
+                    [
+                        pg,
+                        v_loss,
+                        m_loss,
+                        entropy.mean(),
+                        ((ratio - 1) - log_ratio).mean(),
+                        ((ratio - 1).abs() > cfg.clip).float().mean(),
+                        norm,
+                    ]
+                )
+            )
+            if first:
+                diag.by_phase(obs[:, self.phases].argmax(-1), entropy, probs @ self.kind_onehot)
+
+
+@dataclass
+class Batch:
+    """One update's learner decisions: `rows` index the flattened rollout buffers."""
+
+    rows: torch.Tensor
+    obs: torch.Tensor
+    mask: torch.Tensor
+    act: torch.Tensor
+    old_logp: torch.Tensor
+    adv: torch.Tensor
+    ret: torch.Tensor
+    mret: torch.Tensor
+    kinds_taken: np.ndarray
+
+
+class Diagnostics:
+    """Per-update training statistics, accumulated on the device and read once: every
+    `.item()` in the loop would be a full device sync (PLAN.md §9)."""
+
+    NAMES = (
+        "policy_loss",
+        "value_loss",
+        "margin_loss",
+        "entropy",
+        "approx_kl",
+        "clip_fraction",
+        "grad_norm",
+    )
+
+    def __init__(self, device: str) -> None:
+        self.sums = torch.zeros(len(self.NAMES), device=device)
+        self.batches = 0
+        self.entropy = torch.zeros(len(PHASES) + 1, device=device)
+        self.count = torch.zeros(len(PHASES) + 1, device=device)
+        self.kind_mass = torch.zeros(len(KINDS), device=device)
+
+    def add(self, values: torch.Tensor) -> None:
+        self.sums += values
+        self.batches += 1
+
+    def by_phase(self, phase: torch.Tensor, entropy: torch.Tensor, mass: torch.Tensor) -> None:
+        """Entropy per decision phase, and the policy's mass per action type at the main
+        choice (where 'never draws tickets' would show first)."""
+        self.entropy.index_add_(0, phase, entropy)
+        self.count.index_add_(0, phase, torch.ones_like(entropy))
+        self.kind_mass += mass[phase == MAIN].sum(0)
+
+    def summary(self) -> dict[str, float]:
+        totals = (self.sums / max(self.batches, 1)).cpu().numpy()
+        stats = {f"train/{n}": float(v) for n, v in zip(self.NAMES, totals, strict=True)}
+        entropy, count = self.entropy.cpu().numpy(), self.count.cpu().numpy()
+        for i, name in enumerate(PHASES):
+            if count[i] > 0:
+                stats[f"entropy/{name}"] = float(entropy[i] / count[i])
+                stats[f"phase/{name}"] = float(count[i] / max(count.sum(), 1))
+        mass = self.kind_mass.cpu().numpy()
+        if mass.sum() > 0:
+            for i, kind in enumerate(KINDS):
+                stats[f"policy/main_p_{kind}"] = float(mass[i] / mass.sum())
+        return stats
+
+
+# ---------------------------------------------------------------------------
+# The run
+# ---------------------------------------------------------------------------
+
+
+class Trainer:
+    def __init__(self, cfg: TrainConfig, run: Run, *, resume: bool = False) -> None:
+        self.cfg = cfg
+        self.run = run
+        self.device = resolve_device(cfg.device)
+        self.contract = contract(cfg.map, 2)
+        torch.manual_seed(cfg.seed)
+        self.rng = np.random.default_rng(cfg.seed)
+        self.arch = nets.arch(self.contract.obs_size, self.contract.n_actions, list(cfg.hidden))
+        net = nets.build(self.arch)
+        if cfg.init:
+            payload = checkpoint.load(cfg.init)
+            if payload["arch"] != self.arch:
+                raise ValueError(
+                    f"--init {cfg.init}: architecture {payload['arch']} != {self.arch}"
+                )
+            net.load_state_dict(payload["model"])
+        self.net = net.to(self.device)
+        self.learner = Learner(cfg, self.net, self.device)
+        self.progress = Progress()
+        frozen_mode = cfg.frozen_mode or (
+            "greedy" if cfg.opponents.startswith("frozen:") else "sample"
+        )
+        self.league = League(
+            mode=cfg.opponents,
+            tiers=tuple(cfg.tiers),
+            floor=cfg.tier_floor,
+            ema=cfg.score_ema,
+            p_self=cfg.league_self,
+            p_past=cfg.league_past,
+            pool_size=cfg.pool_size,
+            active=cfg.active_opponents,
+            frozen_mode=frozen_mode,
+            device=self.device,
+            rng=np.random.default_rng(cfg.seed + 1),
+        )
+        if resume:
+            self._restore(run.checkpoints / "latest.pt")
+        elif cfg.opponents.startswith("frozen:"):
+            target = cfg.opponents.partition(":")[2]
+            self.league.add(target, step=0)
+        elif cfg.opponents == "league":
+            first = run.checkpoints / "pool" / "step_000000000000.pt"
+            self._save(first, optimizer=False)
+            self.league.add(first, step=0)
+        elif cfg.opponents != "scripted":
+            raise ValueError("opponents must be scripted, league or frozen:<checkpoint>")
+        self.league.refresh()
+        # Training decks start far above the evaluation decks (`eval_seed_root`), and a
+        # resumed run continues past every game played so far rather than replaying them.
+        base = TRAIN_SEEDS * (cfg.seed + 1) + self.progress.updates * cfg.n_envs * cfg.horizon
+        self.env = ttr_rust.VecEnv(cfg.map, 2, cfg.n_envs, base)
+        self.collector = Collector(cfg, self.env, self.league, self.device)
+        self.rollout = Rollout(cfg, self.env, self.device)
+        self.started = time.perf_counter()
+        self.last_checkpoint = time.perf_counter()
+
+    # -- checkpoints -----------------------------------------------------
+
+    def _payload(self, optimizer: bool = True) -> dict[str, Any]:
+        payload: dict[str, Any] = {
+            "arch": self.arch,
+            "contract": self.contract.to_dict(),
+            "model": {k: v.detach().cpu() for k, v in self.net.state_dict().items()},
+            "config": asdict(self.cfg),
+            "step": self.progress.steps,
+            "run": self.run.path.name,
+            "rating": dict(self.progress.rating),
+        }
+        if optimizer:
+            payload |= {
+                "optimizer": self.learner.optim.state_dict(),
+                "progress": asdict(self.progress),
+                "league": self.league.state_dict(),
+                "rng": {"numpy": self.rng.bit_generator.state},
+            }
+        return payload
+
+    def _save(self, path: Path, optimizer: bool = True) -> None:
+        checkpoint.save(path, self._payload(optimizer))
+
+    def _restore(self, path: Path) -> None:
+        payload = checkpoint.load(path)
+        self.net.load_state_dict(payload["model"])
+        self.learner.optim.load_state_dict(payload["optimizer"])
+        self.progress = Progress(**payload["progress"])
+        self.league.load_state_dict(payload["league"])
+        self.rng.bit_generator.state = payload["rng"]["numpy"]
+        # Seeds every device's generator; MPS's state is not saved, and L2 (statistical)
+        # reproducibility is all an accelerator run promises (docs/reproducibility.md).
+        torch.manual_seed(self.cfg.seed + self.progress.updates)
+
+    # -- the loop --------------------------------------------------------
+
+    def elapsed(self) -> float:
+        return self.progress.seconds + time.perf_counter() - self.started
+
+    def done(self) -> str | None:
+        cfg, p = self.cfg, self.progress
+        if cfg.steps and p.steps >= cfg.steps:
+            return "steps"
+        if cfg.minutes and self.elapsed() >= cfg.minutes * 60:
+            return "minutes"
+        if cfg.patience and p.evals_since_best >= cfg.patience:
+            return "patience"
+        return None
+
+    def evaluate(self) -> dict[str, float]:
+        self.net.eval()
+        result = panel.evaluate(
+            GreedyPolicy(self.net, self.device),
+            self.cfg.map,
+            panel=self.cfg.eval_panel,
+            seed_root=self.cfg.eval_seed_root,
+            blocks=self.cfg.eval_blocks,
+            panel_blocks=self.cfg.panel_blocks,
+        )
+        metrics = result.metrics() | {"time/minutes": self.elapsed() / 60}
+        if self.cfg.opponents.startswith("frozen:"):
+            # The exploitability probe's number: the learner against its target, both
+            # greedy, on the panel's decks.
+            target = self.league.pool[0]
+            v = panel.head_to_head(
+                GreedyPolicy(self.net, self.device),
+                GreedyPolicy(self.league.net(target.uid), self.device),
+                "target",
+                self.cfg.map,
+                seed_root=self.cfg.eval_seed_root,
+                blocks=self.cfg.eval_blocks,
+            )
+            metrics |= {
+                "eval/vs_target/score": v.score,
+                "eval/vs_target/score_lo": v.lo,
+                "eval/vs_target/score_hi": v.hi,
+                "eval/vs_target/win": v.win_rate,
+                "eval/vs_target/margin": v.margin,
+            }
+        self.net.train()
+        p = self.progress
+        p.rating = {"elo": result.elo, "lo": result.lo, "hi": result.hi, "step": p.steps}
+        p.last_eval_step = p.steps
+        if result.elo > p.best_elo:
+            p.best_elo = result.elo
+            p.evals_since_best = 0
+            self._save(self.run.checkpoints / "best.pt")
+        else:
+            p.evals_since_best += 1
+        metrics["eval/best_elo"] = p.best_elo
+        self.run.log("eval", p.steps, metrics)
+        return metrics
+
+    def snapshot(self) -> None:
+        """League mode: the current weights join the pool of past opponents."""
+        p = self.progress
+        path = self.run.checkpoints / "pool" / f"step_{p.steps:012d}.pt"
+        self._save(path, optimizer=False)
+        self.league.add(path, p.steps)
+        self.league.evict()
+        p.last_snapshot_step = p.steps
+
+    def train(self) -> str:
+        cfg, p = self.cfg, self.progress
+        print(f"run {self.run.path}  device {self.device}  params {nets.parameters(self.net):,}")
+        if p.steps == 0 and cfg.eval_every:
+            self.evaluate()
+        while (reason := self.done()) is None:
+            tick = time.perf_counter()
+            self.collector.collect(self.net, self.rollout)
+            collected = time.perf_counter()
+            stats = self.learner.update(self.rollout, p.steps, self.rng)
+            updated = time.perf_counter()
+            samples = int(self.rollout.valid.sum())
+            p.steps += samples
+            p.updates += 1
+            p.games += self.collector.finished
+            self.collector.finished = 0
+
+            timing = self.collector.timing
+            seconds = updated - tick
+            stats |= {
+                "time/steps_per_second": samples / seconds,
+                "time/us_env": 1e6 * timing["env"] / samples,
+                "time/us_network": 1e6 * timing["network"] / samples,
+                "time/us_bookkeeping": 1e6 * timing["bookkeeping"] / samples,
+                "time/us_update": 1e6 * (updated - collected) / samples,
+                "time/minutes": self.elapsed() / 60,
+                "policy/mask_violations": float(self.collector.mask_violations),
+                "progress/games": float(p.games),
+                "progress/updates": float(p.updates),
+            }
+            for key in timing:
+                timing[key] = 0.0
+            stats |= self.league.metrics()
+            self.run.log("update", p.steps, stats)
+            games = self.collector.games.metrics()
+            if games:
+                self.run.log("games", p.steps, games)
+            self.collector.games = Games()
+            if self.collector.mask_violations:
+                raise RuntimeError(
+                    f"{self.collector.mask_violations} masked actions were chosen: the policy "
+                    "leaked past its legal mask"
+                )
+
+            if cfg.opponents == "league":
+                if p.steps - p.last_snapshot_step >= cfg.snapshot_every:
+                    self.snapshot()
+                if p.updates % cfg.refresh_every == 0:
+                    self.league.refresh()
+                self.league.release({int(r) for r in self.collector.roles.ravel() if r > 0})
+            if cfg.eval_every and p.steps - p.last_eval_step >= cfg.eval_every:
+                metrics = self.evaluate()
+                print(
+                    f"{p.steps:>12,} steps  {self.elapsed() / 60:6.1f} min  "
+                    f"elo {metrics['eval/elo']:.0f} [{metrics['eval/elo_lo']:.0f}, "
+                    f"{metrics['eval/elo_hi']:.0f}]  "
+                    + "  ".join(
+                        f"{t} {metrics[f'eval/vs_{t}/score']:.3f}"
+                        for t in (*cfg.eval_panel, "target")
+                        if f"eval/vs_{t}/score" in metrics
+                    )
+                    + f"  {stats['time/steps_per_second']:,.0f} steps/s",
+                    flush=True,
+                )
+            if time.perf_counter() - self.last_checkpoint >= cfg.checkpoint_minutes * 60:
+                self._save(self.run.checkpoints / f"step_{p.steps:012d}.pt")
+                self.last_checkpoint = time.perf_counter()
+            if p.updates % 20 == 0:
+                self._finalize_progress()
+                self._save(self.run.checkpoints / "latest.pt")
+
+        if cfg.eval_every and p.last_eval_step != p.steps:
+            self.evaluate()
+        self._finalize_progress()
+        self._save(self.run.checkpoints / "latest.pt")
+        self._save(self.run.checkpoints / f"step_{p.steps:012d}.pt")
+        self.run.log("end", p.steps, {"reason": reason, "time/minutes": self.elapsed() / 60})
+        return reason
+
+    def _finalize_progress(self) -> None:
+        now = time.perf_counter()
+        self.progress.seconds += now - self.started
+        self.started = now
+
+
+def train(cfg: TrainConfig, *, resume: str | None = None, root: Path | None = None) -> Path:
+    """Run training to a stopping condition; returns the run directory."""
+    if resume:
+        run = Run.open(resume)
+        run.note_resume({"overrides": asdict(cfg)})
+    else:
+        device = resolve_device(cfg.device)
+        manifest = {
+            "device": device,
+            "torch": torch.__version__,
+            "obs_version": ttr_rust.obs_version(),
+            "contract": contract(cfg.map, 2).to_dict(),
+            "kind": "ppo",
+        }
+        run = Run.create(cfg.name, asdict(cfg), manifest, **({"root": root} if root else {}))
+    trainer = Trainer(cfg, run, resume=bool(resume))
+    try:
+        reason = trainer.train()
+    finally:
+        run.close()
+    print(f"stopped ({reason}) after {trainer.progress.steps:,} steps: {run.path}")
+    return run.path
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description="PPO on Ticket to Ride (Phase 6.0)")
+    parser.add_argument("--resume", help="a run directory to continue")
+    parser.add_argument("--config", help="a JSON file of config keys")
+    parser.add_argument("--set", action="append", default=[], metavar="KEY=VALUE")
+    args = parser.parse_args(argv)
+    if args.resume:
+        cfg = TrainConfig.from_dict(Run.open(args.resume).config())
+    elif args.config:
+        cfg = TrainConfig.from_dict(json.loads(Path(args.config).read_text(encoding="utf-8")))
+    else:
+        cfg = TrainConfig()
+    train(cfg.with_overrides(args.set), resume=args.resume)
+
+
+if __name__ == "__main__":
+    main()
