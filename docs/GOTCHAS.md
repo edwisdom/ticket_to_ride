@@ -161,7 +161,7 @@ assertion can distinguish "the guard blocked it" from "the engine forgot to flus
 ### PLAN.md's estimates that turned out different
 
 Three, all harmless but worth not rediscovering: the claim-mask buckets are **45**, not 33
-(§5.3); the observation is **3355** dims on the USA map, not ~2000-2800 (§6.1), because the
+(§5.3); the observation is **3511** dims on the USA map, not ~2000-2800 (§6.1), because the
 100x9 required-colour block is genuinely needed as an input; and the engine reaches ~1100
 random USA 2P games/s, not the 2000 in the §14 exit criterion. TTR-mini clears 2000. See
 the Phase 1 entry in WORKLOG.md (the Python engine and its throughput floor are retired).

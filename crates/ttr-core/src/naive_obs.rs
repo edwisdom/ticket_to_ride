@@ -6,8 +6,9 @@
 //! moves; this does not.
 //!
 //! Every feature is recomputed here straight from the state and the spec's description of
-//! it -- one line per feature, remaining costs by Bellman-Ford -- and compared with [`crate::obs::encode`] bit for bit, at every few steps
-//! of random and H3 games on every map and seat count, for every seat.
+//! it -- one line per feature, remaining costs by Bellman-Ford -- and compared with
+//! [`crate::obs::encode`] bit for bit, at every few steps and every ticket offer of random
+//! and H3 games on every map and seat count, for every seat.
 //!
 //! Two features depend on *which* cheapest route the encoder takes, and the route is its
 //! choice -- the fewest segments among the cheapest, ties to its search order. For those
@@ -438,6 +439,65 @@ pub(crate) fn naive_encode(state: &State, player: usize) -> Vec<f32> {
     out[at.at("clock", 0, "score_rank")] = (1.0 - ahead as f64 / (n - 1).max(1) as f64) as f32;
     let leader = *scores.iter().max().unwrap();
     out[at.at("clock", 0, "gap_to_leader")] = ratio(f64::from(leader - state.score[player]), 100.0);
+
+    // -- the tickets on offer, if it is me choosing -----------------------------------------
+    let offered: Vec<usize> = state
+        .offer
+        .iter()
+        .filter(|&&t| t != NO_TICKET && usize::from(state.cur) == player)
+        .map(|&t| usize::from(t))
+        .collect();
+    let need = |t: usize| costs_from(state, me, board.ticket_a[t])[usize::from(board.ticket_b[t])];
+    for (slot, &t) in offered.iter().enumerate() {
+        let cost = need(t);
+        let dead = cost >= u32::from(UNREACHABLE);
+        out[at.at("offer", slot, "present")] = 1.0;
+        out[at.at("offer", slot, "ticket") + t] = 1.0;
+        out[at.at("offer", slot, "points")] = ratio(f64::from(board.ticket_points[t]), max_points);
+        out[at.at("offer", slot, "connected")] = flag(cost == 0);
+        out[at.at("offer", slot, "is_dead")] = flag(dead);
+        if !dead {
+            out[at.at("offer", slot, "remaining_cost")] = ratio(f64::from(cost), supply);
+            for (i, &edge) in COST_BUCKETS.iter().enumerate() {
+                out[at.at("offer", slot, "cost_thermometer") + i] = flag(cost >= u32::from(edge));
+            }
+        }
+    }
+    // Each keep: its tickets' points, and the tree over my open tickets and its open ones.
+    for mask in 1..1usize << offered.len() {
+        let mut points = 0;
+        let mut joined = terminals.clone();
+        for (slot, &t) in offered.iter().enumerate() {
+            if mask >> slot & 1 == 1 {
+                points += u32::from(board.ticket_points[t]);
+                if need(t) > 0 && need(t) < u32::from(UNREACHABLE) {
+                    joined.extend([board.ticket_a[t], board.ticket_b[t]]);
+                }
+            }
+        }
+        let (tree, _) = steiner_cost_exact(
+            board,
+            &state.seg_owner[..board.n_segments],
+            me,
+            &joined,
+            state.rules.doubles_locked,
+        );
+        let capped = f64::from(tree.min(2 * u32::from(board.raw.trains_per_player)));
+        out[at.at("keep", mask - 1, "points")] = ratio(f64::from(points), max_points);
+        out[at.at("keep", mask - 1, "cost")] = ratio(capped, supply);
+        out[at.at("keep", mask - 1, "slack")] =
+            ratio(f64::from(state.trains[player]) - capped, supply);
+    }
+
+    // -- the rest of what I can see ---------------------------------------------------------
+    let trail = longest_trail(board, &state.seg_owner[..board.n_segments], me);
+    out[at.at("public", 0, "my_longest_chain")] = ratio(f64::from(trail), supply);
+    for c in 0..k {
+        let certain = f64::from(state.certain[player * k + c]);
+        out[at.at("public", 0, "my_certain") + c] = ratio(certain, printed(c));
+    }
+    out[at.at("public", 0, "pass_streak")] = ratio(f64::from(state.pass_streak), n as f64);
+    out[at.at("public", 0, "turn")] = ratio(f64::from(state.turn), 200.0);
     out
 }
 
@@ -511,7 +571,7 @@ mod tests {
                         .collect();
                     let mut step = 0;
                     loop {
-                        if step % every == 0 || state.is_terminal() {
+                        if step % every == 0 || state.offer_len > 0 || state.is_terminal() {
                             let context =
                                 format!("{map} {n}P seed {seed} h3={heuristic} step {step}");
                             compared += check(&state, &context);

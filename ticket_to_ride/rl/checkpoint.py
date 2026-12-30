@@ -3,9 +3,11 @@
 A checkpoint carries everything needed to rebuild and judge its network without the run
 that made it: the architecture, the encoder contract it was trained against, the config,
 the optimizer, the step, provenance, and its last panel rating. Loading under a different
-contract -- a bumped `OBS_VERSION`, a reshaped observation, another board -- is a hard
-error, because the alternative is a checkpoint that silently plays garbage and corrupts
-every rating it touches.
+contract -- a changed feature, a reshaped observation, another board -- is a hard error,
+because the alternative is a checkpoint that silently plays garbage and corrupts every
+rating it touches. An observation that only *gained* features at its end is not different:
+the network goes on reading the ones it learned (`encode.leading`). It can play and be
+played against, but not trained further, since a trainer builds the full-size network.
 
 Writes go to a temporary file and are renamed into place, so a run killed mid-save leaves
 the previous file intact.
@@ -20,7 +22,7 @@ import torch
 from torch import nn
 
 from ticket_to_ride.rl import nets
-from ticket_to_ride.rl.encode import Contract, contract
+from ticket_to_ride.rl.encode import Contract, leading
 
 FORMAT_VERSION = 1
 
@@ -46,8 +48,7 @@ def load(path: str | Path, map_location: str = "cpu") -> dict[str, Any]:
             f"{FORMAT_VERSION}"
         )
     saved = Contract(**payload["contract"])
-    here = contract(saved.map_name, saved.n_players)
-    if problems := here.mismatch(saved):
+    if problems := leading(saved).mismatch(saved):
         raise CheckpointMismatchError(
             f"{path} was trained against a different encoder contract than this build's "
             f"({'; '.join(problems)}). Refusing to load it: it would play on inputs it "

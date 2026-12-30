@@ -5,6 +5,113 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-30 — `OBS_VERSION` 3: the tickets on offer, and a test that nothing visible is missing
+
+Version 2 wrote a ticket's details only once the ticket was held, so learned agents chose which
+tickets to keep without seeing them. Version 3 shows the offer. A trial build measured what that
+is worth first (the 2026-12-30 entry on branch `claude/ticket-to-ride-bot-30a53f`): agents
+choose their tickets well and rush exactly as before. So this is no cure for the rush, but both
+candidate next steps need it.
+
+Version 2's features are unchanged. Three blocks follow them, for 3,511 floats on USA and 1,275
+on mini:
+
+| block | USA | mini | what it tells the seat to act |
+| --- | --- | --- | --- |
+| `offer`, 3 slots | 123 | 75 | each ticket on offer: which one, points, connected, dead, trains still needed |
+| `keep`, 7 actions | 21 | 21 | each set it could keep: points, the cheapest tree over it and the open tickets already held, trains left after that |
+| `public` | 12 | 10 | its own longest route, which of its cards the table has seen it take, passes in a row, the turn number |
+
+`offer` and `keep` are the trial build's, value for value. They are filled only for the seat
+that is choosing.
+
+### The test that was missing
+
+Every feature had a test that it moves when the thing it describes moves. None asked what was
+left out. `tests/obs_visible.rs` lists everything the seat to act can see, reads the same list
+back out of its observation alone, and compares the two at every decision of random and H3
+games, on both boards at every table size. Where they agree, two positions that differ in
+anything visible cannot share an observation. The list takes `State` apart field by field, so a
+new field does not compile until someone decides whether a player sees it. A second test deals
+everything hidden again, an opponent's offer included, and requires the same observation.
+
+It is why `public` holds more than the longest route that was asked for. Version 2 left out
+three more things a player sees, and the test would have needed a standing exception for each:
+
+- **Which of my cards the table has seen me take.** An agent was told this about its opponents
+  and not what they know of it.
+- **Passes in a row**, which end the game once everyone has passed.
+- **The turn number past 200**, where `clock.turn` stops.
+
+The last two never came up in two-player games (3,000 random and 200 H3 games at each table;
+the longest on USA took 131 turns). At five players on USA, 2,997 of the random games and 178
+of H3's run past turn 200.
+
+What a player only remembers -- tickets returned, when each route was claimed -- is still not
+in the observation. Those are the history features (6.2), which become version 4.
+
+### Older checkpoints still play
+
+A checkpoint now loads if this build's observation *begins with* the one it was trained on, and
+its network reads only those floats (`leading` in `rl/encode`, about ten lines). The digest of
+those leading blocks must match, and `BEGINS_WITH` must name the older version. That table is
+keyed by the running version, so the next bump refuses every older checkpoint until someone adds
+a line. Version 1, which had version 2's layout and other values, stays refused.
+
+October's five agents play move for move as they do on version 2, and the stored ratings of two
+agents reproduce to four decimals on the CPU (October's best 2039.9, the trial's best 2013.3).
+An older checkpoint can be an opponent (`--opponents frozen:<checkpoint>`) but not a starting
+point: `--init` and `--resume` stop before the first step.
+
+**A trap.** The digest covers field descriptions too. Rewording one in an old block, even to fix
+a typo, retires every older checkpoint. `test_checkpoint.py` pins the digests, so it would say so.
+
+### Re-signing the corpus
+
+`gen-corpus --check --play-only` passed for all 71,400 games, then `--write`: only the version
+and each file's 700 observation digests changed. As it stood, `--write` would also have swapped
+the 1,400 recorded H3 games for new ones, because it played them again and H3 has been re-tuned
+since: today it plays 7 of them the same way. It now replays the recorded games.
+
+### How it was checked
+
+- **Bit for bit**, over 1,173,683 observations from random and H3 games in every configuration:
+  the first 3,355 floats (1,169 on mini) equal version 2's, and the first 3,499 (1,265) equal
+  the trial build's.
+- **`naive_obs`** recomputes all three blocks from scratch.
+- **Six deliberate breaks** of the encoder -- the offer never written, the offer shown to
+  everyone, and so on -- were each caught by the right one of the two visibility tests.
+- **Mutation testing** over `offer`, `public` and `Derived::compute`: 96 mutants, all caught. A
+  first pass missed three, all in `offer`. Two only resized an array that had room to spare,
+  which is simplified away. The third showed that no test offered an already finished ticket
+  beside an open one; one does now.
+- **The full local checks**: 386 Rust tests and the 7 sweeps, 255 Python tests, the whole
+  corpus, clippy, ruff, ty. Line coverage was not re-measured: `llvm-tools` is missing here.
+
+### Cost
+
+Single-threaded µs per observation, USA 2P, medians of five alternating runs on a machine that
+was also running another job:
+
+| positions | version 2 | trial build | version 3 |
+| --- | --- | --- | --- |
+| random, from scratch | 10.1 | 11.6 | 12.0 |
+| random, cached | 5.6 | 7.0 | 7.1 |
+| H3, from scratch | 6.9 | 8.4 | 8.9 |
+| H3, cached | 3.8 | 5.2 | 5.4 |
+
+Over 1,024 games at once, observe + mask + step runs at 629k env-steps/s against version 2's
+758k (best of nine runs each). That is 0.27 µs more per step, where a training step takes about
+13 µs. Most of it is `offer`, which rebuilds the distance table `Derived` has just built and
+prices up to seven trees; sharing the table is the first saving to make if it ever matters.
+
+### Next
+
+Choosing between self-play from scratch and starting from a copy of H6. Both train on this
+version, with October's rushing agent as the reference opponent.
+
+---
+
 ## 2026-10-19 — Phase 6.0: PPO passes H6 by rushing, and the infrastructure Phase 6 keeps
 
 PPO on USA 2P passes H6 in 11 minutes and plateaus 150 Elo above it, **by rushing**: long

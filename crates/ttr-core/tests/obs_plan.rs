@@ -17,11 +17,11 @@ mod common;
 
 use std::collections::BTreeSet;
 
-use common::{game, give, policy, to_main};
+use common::{game, give, observe, policy, to_main};
 use ttr_core::board::Board;
 use ttr_core::config::FREE;
 use ttr_core::graph::remaining_costs_from;
-use ttr_core::obs::{encode, observation_size, spec_for};
+use ttr_core::obs::spec_for;
 use ttr_core::state::State;
 
 /// The absolute offset of `block[entity].field`.
@@ -38,12 +38,6 @@ fn at(map: &str, block: &str, entity: usize, field: &str) -> usize {
         .find(|f| f.name == field)
         .unwrap_or_else(|| panic!("no field {block}.{field}"));
     b.offset + entity * b.stride + f.offset
-}
-
-fn observe(state: &mut State, player: usize) -> Vec<f32> {
-    let mut out = vec![0.0; observation_size(state)];
-    encode(state, player, &mut out);
-    out
 }
 
 /// USA `n`P in MAIN, seat 0 to act and holding exactly `tickets`, nothing claimed.
@@ -159,7 +153,7 @@ fn completed_and_dead_tickets_are_not_terminals() {
     for s in plan(&mut done) {
         give(&mut done, 0, s);
     }
-    let view = observe(&mut done, 0);
+    let view = observe(&done, 0);
     assert_eq!(view[at("usa", "tickets", ticket, "connected")], 1.0);
     assert!(
         plan(&mut done).is_empty(),
@@ -172,7 +166,7 @@ fn completed_and_dead_tickets_are_not_terminals() {
     for &(_, segment) in &board.adjacency[a] {
         dead.seg_owner[usize::from(segment)] = 1;
     }
-    let view = observe(&mut dead, 0);
+    let view = observe(&dead, 0);
     assert_eq!(view[at("usa", "tickets", ticket, "is_dead")], 1.0);
     assert!(plan(&mut dead).is_empty(), "a dead ticket plans nothing");
     assert_eq!(view[at("usa", "steiner", 0, "remaining_cost")], 0.0);
@@ -188,7 +182,7 @@ fn a_dead_ticket_does_not_hide_an_open_one() {
     let open = tickets[0];
     let mut alone = holding(2, &[open]);
     let alone_plan = plan(&mut alone);
-    let alone_view = observe(&mut alone, 0);
+    let alone_view = observe(&alone, 0);
 
     let ends = [board.ticket_a[open], board.ticket_b[open]];
     let doomed = *tickets[1..]
@@ -207,7 +201,7 @@ fn a_dead_ticket_does_not_hide_an_open_one() {
     for &(_, segment) in &board.adjacency[usize::from(board.ticket_a[doomed])] {
         both.seg_owner[usize::from(segment)] = 1;
     }
-    let both_view = observe(&mut both, 0);
+    let both_view = observe(&both, 0);
     assert_eq!(both_view[at("usa", "tickets", doomed, "is_dead")], 1.0);
     assert_eq!(plan(&mut both), alone_plan);
     let key = at("usa", "steiner", 0, "remaining_cost");
@@ -251,7 +245,7 @@ fn plans_survive_a_real_game() {
             route.iter().all(|&s| state.seg_owner[s] == FREE),
             "seed {seed}"
         );
-        let view = observe(&mut state, 0);
+        let view = observe(&state, 0);
         let open = state.tickets_of(0).into_iter().map(usize::from).any(|t| {
             view[at("usa", "tickets", t, "connected")] == 0.0
                 && view[at("usa", "tickets", t, "is_dead")] == 0.0
@@ -296,7 +290,7 @@ fn a_finished_ticket_does_not_stretch_the_tree() {
 
     let (a, b) = (board.ticket_a[open], board.ticket_b[open]);
     let left = remaining_costs_from(board, &state.seg_owner[..board.n_segments], 0, a, true);
-    let view = observe(&mut state, 0);
+    let view = observe(&state, 0);
     assert_eq!(view[at("usa", "tickets", done, "connected")], 1.0);
     let want = f64::from(left[usize::from(b)]) / 45.0;
     assert_eq!(view[at("usa", "steiner", 0, "remaining_cost")], want as f32);
@@ -311,7 +305,7 @@ fn fragility_is_the_worst_single_closure_on_the_route() {
     for &ticket in &long_tickets(board)[..6] {
         let mut state = holding(2, &[ticket]);
         let route = plan(&mut state);
-        let view = observe(&mut state, 0);
+        let view = observe(&state, 0);
         assert_eq!(
             view[at("usa", "tickets", ticket, "fragility")],
             fragility_over(&state, ticket, &route, true),
@@ -361,7 +355,7 @@ fn fragility_never_prices_out_my_own_track() {
             if fragility_over(&owned, ticket, &counted, true) == honest {
                 continue;
             }
-            let view = observe(&mut owned, 0);
+            let view = observe(&owned, 0);
             assert_eq!(
                 view[at("usa", "tickets", ticket, "fragility")],
                 honest,
@@ -408,7 +402,7 @@ fn the_plan_walks_the_free_twin_past_an_opponents_track() {
             }
         }
     }
-    let (ticket, lo, hi, mut state, route) =
+    let (ticket, lo, hi, state, route) =
         found.expect("a double route whose free twin decides the ticket's fragility");
     assert!(
         route.contains(&hi),
@@ -420,7 +414,7 @@ fn the_plan_walks_the_free_twin_past_an_opponents_track() {
         distance(board, ticket),
         "and costs no more"
     );
-    let view = observe(&mut state, 0);
+    let view = observe(&state, 0);
     assert_eq!(
         view[at("usa", "tickets", ticket, "fragility")],
         fragility_over(&state, ticket, &route, false)

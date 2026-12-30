@@ -8,13 +8,16 @@ silently playing garbage.
 
 `obs_version` is bumped by hand when a feature's meaning changes; the layout digest also
 catches a reshaped table that nobody remembered to version.
+
+A checkpoint trained on an observation that this build's *begins with* still plays: its
+network reads only the features it learned (`leading`).
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from functools import cache
 
 import numpy as np
@@ -27,6 +30,11 @@ KINDS = ("claim", "draw_faceup", "draw_blind", "draw_tickets", "keep", "pass")
 #: from the opening deal, the turn's main choice, the second card of a draw, and which
 #: tickets to keep from a draw. The fifth, game over, has no decisions.
 PHASES = ("initial_keep", "main", "second_draw", "keep")
+
+#: The older observation versions each version begins with, value for value. Keyed by the
+#: running version, so a bump refuses every older checkpoint until someone who knows what it
+#: changed adds its line here.
+BEGINS_WITH = {3: (2,)}
 
 
 @dataclass(frozen=True)
@@ -54,11 +62,15 @@ class Contract:
         return [f"{k}: {theirs[k]!r} != {mine[k]!r}" for k in mine if mine[k] != theirs[k]]
 
 
+def _digest(blocks: list) -> str:
+    layout = json.dumps(blocks, separators=(",", ":"))
+    return hashlib.blake2b(layout.encode(), digest_size=16).hexdigest()
+
+
 @cache
 def contract(map_name: str, n_players: int = 2) -> Contract:
     """The running build's contract for a board and table size."""
     env = ttr_rust.VecEnv(map_name, n_players, 1, 0)
-    layout = json.dumps(ttr_rust.obs_spec(map_name), separators=(",", ":"))
     return Contract(
         map_name=map_name,
         n_players=n_players,
@@ -66,7 +78,26 @@ def contract(map_name: str, n_players: int = 2) -> Contract:
         contract_version=ttr_rust.contract_version(),
         obs_size=env.obs_size,
         n_actions=env.n_actions,
-        obs_layout=hashlib.blake2b(layout.encode(), digest_size=16).hexdigest(),
+        obs_layout=_digest(ttr_rust.obs_spec(map_name)),
+    )
+
+
+def leading(saved: Contract) -> Contract:
+    """This build's contract, cut to the leading blocks a checkpoint's features cover.
+
+    What `saved` must equal to play here. For a checkpoint of this build that is the whole
+    contract. For an older one the digest covers exactly the blocks it was trained on, so a
+    change to any of them still refuses it.
+    """
+    here = contract(saved.map_name, saved.n_players)
+    # A block is `(name, count, stride, offset, fields)`.
+    blocks = [b for b in ttr_rust.obs_spec(saved.map_name) if b[3] < saved.obs_size]
+    older = saved.obs_version in BEGINS_WITH.get(here.obs_version, ())
+    return replace(
+        here,
+        obs_version=saved.obs_version if older else here.obs_version,
+        obs_size=sum(count * stride for _name, count, stride, _offset, _fields in blocks),
+        obs_layout=_digest(blocks),
     )
 
 

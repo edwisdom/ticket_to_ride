@@ -24,6 +24,9 @@ MASKED = -1e9
 class MLPPolicy(nn.Module):
     """Observation -> ReLU MLP trunk -> masked policy logits, `V_win` and `V_margin`.
 
+    It reads the first `obs_size` features and ignores any after them, which is how a
+    checkpoint from before the observation grew still plays (`encode.leading`).
+
     `V_win` predicts the acting seat's return (+1 win, 0 draw, -1 loss) and drives GAE.
     `V_margin` predicts `tanh(margin / scale)` of the final score margin: an auxiliary head
     (PLAN.md §6.3), trained alongside, never part of the policy's objective.
@@ -31,6 +34,7 @@ class MLPPolicy(nn.Module):
 
     def __init__(self, obs_size: int, n_actions: int, hidden: list[int]) -> None:
         super().__init__()
+        self.obs_size = obs_size
         layers: list[nn.Module] = []
         width = obs_size
         for h in hidden:
@@ -44,7 +48,7 @@ class MLPPolicy(nn.Module):
     def forward(
         self, obs: torch.Tensor, mask: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        h = self.trunk(obs)
+        h = self.trunk(obs[:, : self.obs_size])
         logits = self.logits(h).masked_fill(~mask, MASKED)
         return logits, self.value(h).squeeze(-1), self.margin(h).squeeze(-1)
 
