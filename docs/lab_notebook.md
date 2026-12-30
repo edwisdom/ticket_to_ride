@@ -18,8 +18,8 @@ Ride (US map) over enough games to be sure.
 
 | | Today, 2026-12-30 |
 |---|---|
-| **We can say** | A correct, fast engine for the full game. A learned agent that beats every scripted bot we have after about 11 minutes of training on one laptop. A clear case of a rating that misled us. |
-| **We can't say yet** | Anything about strong human players: Edwin is the only person who has played. That a learned agent can play tickets. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
+| **We can say** | A correct, fast engine for the full game. An agent trained from scratch, in one night on one laptop, that beats every scripted bot and every earlier agent of ours and finishes its tickets. A clear case of a rating that misled us. |
+| **We can't say yet** | Anything about strong human players: Edwin is the only person who has played our bots, and nobody has played a learned one. That a second night would turn out the same. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
 
 ## Timeline
 
@@ -36,6 +36,7 @@ Ride (US map) over enough games to be sure.
 | Oct 19–20 | Phase 6.0: learned agents | About 2020, by rushing and ignoring tickets |
 | Dec 29 | Fresh look at the project | The network was never shown the tickets it was choosing between |
 | Dec 30 | First agent trained with the offer visible | It chooses sensibly, still rushes, and is no stronger |
+| Dec 30 | A night of self-play from scratch | 2143. Beats every October agent at least 95% of the time, and finishes a ticket a game |
 
 ## Decisions, and why
 
@@ -78,18 +79,30 @@ bigger machine is worth paying for.
 
 **Start learning against scripted bots, then self-play from there** (Oct 19). It was the
 quickest route to a competent agent. *How it turned out:* quick, but every self-play and
-league agent inherited the first one's rush. Self-play from scratch has not been tried.
+league agent inherited the first one's rush. On December 30, one night of self-play from
+scratch beat everything this route had produced.
 
 **Put the style league (Phase 6.1) on hold** (Dec 29). *Proposed, not decided.* The argument
 was that blind ticket choices explained the rush, so a league would be treating the wrong
-problem. *How it turned out:* the next day's test removed that argument. It stays on hold for
-a weaker reason: its key ingredient, an agent that starts out playing tickets, can be tried
-alone first. See [NEXT_STEPS.md](NEXT_STEPS.md).
+problem. *How it turned out:* the next day's test removed that argument, and that night plain
+self-play did what the league was for: an agent that plays tickets and is hard to exploit. See
+[NEXT_STEPS.md](NEXT_STEPS.md).
 
 **Test the explanation before building on it** (Dec 30). We trained one agent on a scratch
 copy of the input fix instead of first putting the fix into the main code. *How it turned
 out:* 28 minutes of training showed that the explanation was only part of the story, before any
 plan rested on it.
+
+**Self-play from random weights, with the variety bonus faded slowly** (Dec 30). The published
+superhuman agents started from random play, and October's agents had kept whatever habits they
+started with. *Cost:* the laptop for a night. We also changed the opponents, the starting point,
+the bonus and the length all at once, so we can't say which of them mattered. *How it turned
+out:* the strongest agent so far, and the first that plays its tickets.
+
+**Short trials before the long run** (Dec 30). Thirteen minutes of them set the starting bonus:
+20 times October's kept play too loose, so we used 10 times. *How it turned out:* right about the
+settings, wrong about the outcome. All three trials were losing their tickets, and the night's
+run kept them. Judged by its ten-minute version, the idea would have been dropped.
 
 ## What we observed
 
@@ -134,6 +147,23 @@ plan rested on it.
   different places, so the two figures aren't strictly comparable.) The loss of variety
   stopped too. Every competitive member still rushed.
 - **A 4x larger network was about 170 Elo worse** in the same training time.
+- **Self-play from scratch overtook October's route in ten minutes.** After 40M steps such an
+  agent beat October's rusher, which had trained for 183M, 86% of the time.
+- **Tickets survived a slow fade and not a fast one.** With the variety bonus faded over 40M
+  steps, ticket play vanished. Faded over 1.9 billion, the agent began to rush, left the rush
+  again while the bonus was still high, and then kept its tickets as its play sharpened: 0.06
+  finished a game at 40M steps, 1.44 at the end. One run of each.
+- **The good run looked like a failure for over an hour.** From 100M to 500M steps its rating sat
+  near 1350, below H3, while it learned to finish tickets. Over the next billion it gained 700
+  points.
+- **The scripted bots can't rank learned agents.** Partway through the night the new agent rated
+  1985, no higher than October's champions. It beat them 95% of the time.
+- **It is hard to exploit.** October's rusher lost 81% of its games to a new agent trained for ten
+  minutes to beat it. Four copies of the night's agent, each trained only to beat it, won 49% at
+  best. They all start from its own style, so a quite different one might still beat it.
+- **It never learned to draw extra tickets, and that may not matter yet.** A late-draw rule bolted
+  onto it broke even at best. Against itself it finishes in 64 turns, which leaves a late ticket
+  little time to pay.
 
 ### About people
 
@@ -149,6 +179,9 @@ plan rested on it.
   drawing three tickets would turn up one within 6 trains 82% of the time for Edwin and 76%
   for H6. For October's agent it's 59%. For the agent that sees the offer it was 72% halfway
   through training and 56% at the end: as its rush improved, tickets fitted it less.
+- **Measured against H6, Edwin and the night's agent look alike.** Edwin won 8 of 9, by 41 points
+  on average; the agent wins 88%, by 34. They get there differently: Edwin finishes 2.8 tickets
+  a game to its 1.2, and it scores more from routes and ends games sooner.
 - Nobody has played a learned agent yet.
 
 ## The offer nobody showed (found Dec 29)
@@ -215,12 +248,17 @@ random choices, the remedies that failed. It was still only part of the story. T
 warning, and we had written it down: the agents could always see the tickets they *held*, and
 didn't finish those either.
 
-**What we think now** (not tested yet). At least two things keep an agent off tickets, and we
-have only ever tackled one at a time. It couldn't see what it was choosing, and it stops
-trying tickets before it is good enough to use them. Forcing ticket draws, in October,
-addressed the second while the first was still there. This run fixed the first and left the
-second. It is also possible that rushing really is the best reply to these bots, and then only
-different opponents will change it.
+**What we thought then.** At least two things keep an agent off tickets, and we had only ever
+tackled one at a time. It couldn't see what it was choosing, and it stops trying tickets before
+it is good enough to use them. Forcing ticket draws, in October, addressed the second while the
+first was still there. This run fixed the first and left the second.
+
+**What happened when we tackled both** (Dec 30, overnight). Self-play from scratch, with the offer
+visible and a variety bonus that stayed above five times October's size for nearly two hours. The
+agent finishes 1.2 tickets a game against H6, and its choice of opening tickets is worth 59 Elo
+to it over a random one. That fits the two-causes story, but doesn't prove it: we also changed
+the opponents, the starting point and the length. A night with the offer hidden would show
+whether seeing it was needed at all.
 
 ## Other things that went wrong
 
@@ -245,7 +283,10 @@ different opponents will change it.
   can't tell strength from exploiting those bots. Challengers trained to beat the agent are
   more honest and take ten minutes each. People are the real test, and the scarcest.
 - **A quick start or a clean start.** Scripted opponents gave a strong agent in minutes, and
-  its habits stayed in everything trained from it.
+  its habits stayed in everything trained from it. A clean start turned out to be as quick:
+  ten minutes of self-play from scratch beat it 86% of the time.
+- **A short test or a fair one.** Ten-minute trials are cheap. They also said no to a question
+  whose answer, after a night, was yes.
 - **Proof or questions.** Exact checks are satisfying and caught real bugs. They also made us
   feel safer than we were.
 - **Strictness or continuity.** Old checkpoints refuse to load when the input changes. That
@@ -262,16 +303,20 @@ different opponents will change it.
 | Rating and tickets completed during training, before and after the fix | [data/2026-12-30-offer-visible.csv](data/2026-12-30-offer-visible.csv) |
 | How fast ticket draws disappear | [data/2026-12-30-ticket-draws.csv](data/2026-12-30-ticket-draws.csv) |
 | How close unseen tickets are for Edwin, H6 and the agents | WORKLOG, 2026-12-30 |
+| Strength and tickets finished through the night, as the variety bonus fades | [data/2026-12-30-self-play-night.csv](data/2026-12-30-self-play-night.csv) |
+| The same for the trials that lost their tickets | [data/2026-12-30-self-play-trials.csv](data/2026-12-30-self-play-trials.csv) |
 
 October's curve: 356 at the start, 1518 at 10M decisions, 1654 at 20M, 1739 at 30M, 1867 at
 40M, 1912 at 50M, 1979 at 101M, 2019 at 121M, 2040 at 183M. One run, 40 minutes.
 
-**These files are not in git and exist in one place each.** The runs are in
+**These files are not in git.** October's runs are in
 `.claude/worktrees/game-ui-heuristic-testing-faef81/runs` and Edwin's games against H6 in
-`.claude/worktrees/rtk-removal-f18a26/runs/play.db`. The 123–4 win over the old H3 isn't in
-either database, only in the worklog. The December 29 scripts, their output and the trial
-fix are in `.claude/worktrees/eager-driscoll-1a583f/runs/2026-12-29-fresh-look`, and the
-December 30 run is next to it in `runs/20261230-001513-offer-visible-nogit`.
+`.claude/worktrees/rtk-removal-f18a26/runs/play.db`. There is one copy of both, in
+`.claude/worktrees/eager-driscoll-1a583f/runs/backup-october`. Everything from December 29 and 30
+is in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`,
+`20261230-001513-offer-visible-nogit` and `20261230-013142-selfplay-night-nogit`, whose `checks/`
+holds the night's final agent. Cleaning up that worktree would delete them. The 123–4 win over
+the old H3 isn't in either database, only in the worklog.
 
 ## Related work
 
@@ -287,11 +332,9 @@ We have found no published claim of a superhuman Ticket to Ride bot, after one s
 
 ## Open questions
 
-- What gets an agent to play tickets: self-play from scratch with more exploration, or
-  starting from one that already plays them? (Trials so far lasted 30 seconds: long enough to
-  see ticket draws survive, too short to see tickets completed.)
+- What brought the tickets: the slow fade, the longer run, the visible offer, or luck?
 - How much do two runs differ by luck alone? Every setting so far has been run once.
-- How good is the rush against a strong person?
-- How far does one laptop night of self-play get?
+- How good is the night's agent against a strong person?
+- What limits it now: the training time, the schedule, the size of the network?
 - How strong are the best two-player US-map players, and how would we get games with them?
 - How much would search add, and is it needed at all?

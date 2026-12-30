@@ -5,6 +5,158 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-30 — Self-play from scratch overnight: strength and tickets together
+
+One laptop night of pure self-play from random weights gives the strongest agent so far, and the
+first that finishes its tickets. On fresh decks it rates 2143 [2122, 2164], beats H6 88% of the
+time and every October agent at least 95% of the time, and completes 1.1 to 1.2 tickets a game
+against the scripted bots. It never draws extra tickets. One run, not repeated.
+
+### Setup
+
+Every run here uses the trial build with the offer visible (3,499 floats; the entry below),
+October's settings and seed, and the current network in both seats: `opponents=league
+league_self=1 league_past=0 patience=0`. The entropy coefficient fades geometrically, equal
+ratios in equal steps. **That fade is not in the main code**, which fades it by cosine; it is
+ten lines in the run's `checks/scripts/selfplay.py`.
+
+### Three short trials to pick the settings
+
+| steps | A: 0.2 to 0.01 in 40M | B: A plus ticket credit | October, against scripted bots |
+| --- | --- | --- | --- |
+| 10M | 1344 | 1458 | 1518 |
+| 20M | 1802 [1777, 1828] | 1872 [1844, 1900] | 1654 |
+| 30M | 1917 | 1849 | 1739 |
+| 40M | 1963 [1938, 1993] | 1908 | 1867 |
+| 50M | 1954 [1927, 1979] | 1938 [1913, 1965] | 1912 |
+
+- **Self-play learns faster than the scripted bots teach.** After 40M steps, under ten minutes,
+  A beat October's rusher 0.855 [0.826, 0.885] and `league1/main_3`, the toughest of the five
+  October agents tried, 0.680 [0.641, 0.719].
+- **It rushes anyway.** A's completions fell from 0.19 to 0.02 a game once the coefficient was
+  below about 0.08. The scripted opponents are not the only cause of the rush.
+- **Ticket credit** (`ticket_shaping=0.03`, potential-based) made no lasting difference: 0.504
+  [0.477, 0.530] head to head at 50M.
+- **C, held at 0.1:** 1602 at 20M. Draws came back, to 1 turn in 433, but completions fell from
+  0.18 to 0.09. Stopped at 21.8M.
+- **Some ticket play would already have paid.** A copy of A at 46M that favours routes on its own
+  tickets' paths and finishes any ticket within 3 trains beat the original 0.590 [0.563, 0.616].
+  Pushed all the way, the same rule lost, 0.197 (at 30M). The agent just never tried it.
+
+Curves: [data/2026-12-30-self-play-trials.csv](data/2026-12-30-self-play-trials.csv).
+
+### The night
+
+`runs/20261230-013142-selfplay-night-nogit`: coefficient 0.1 to 0.01 over 1.9 billion steps,
+learning rate 3e-4 to 3e-5, ticket credit 0.03. 2.2 billion steps in 372 minutes, 103k a second,
+no mask violations.
+
+| steps | coefficient | rating | vs H6 | vs the Dec 30 rusher | completed a game | ticket points | a draw, per turn | turns |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 40M | 0.096 | | | | 0.06 | −23.1 | 1 in 1,100 | 77 |
+| 100M | 0.089 | 1423 | 0.143 | 0.231 | 0.52 | −13.2 | 1 in 750 | 83 |
+| 300M | 0.070 | 1354 | 0.045 | 0.061 | 0.81 | −6.3 | 1 in 1,600 | 80 |
+| 500M | 0.055 | 1425 | 0.109 | 0.238 | 0.89 | −5.6 | 1 in 970 | 79 |
+| 550M | 0.052 | 1619 | 0.298 | 0.557 | 0.96 | −2.4 | 1 in 2,100 | 78 |
+| 600M | 0.049 | 1716 | 0.541 | 0.819 | 0.68 | −6.4 | 1 in 20,000 | 71 |
+| 800M | 0.038 | 1798 | 0.670 | 0.881 | 1.03 | +1.5 | 1 in 51,000 | 69 |
+| 1,000M | 0.030 | 1957 | 0.766 | 0.906 | 1.21 | +6.2 | 1 in 650,000 | 67 |
+| 1,500M | 0.016 | 2121 | 0.867 | 0.969 | 1.36 | +9.8 | 1 in 120 million | 64 |
+| 2,200M | 0.010 | 2136 | 0.869 | 0.967 | 1.44 | +11.7 | 1 in 5 billion | 64 |
+
+(Ratings are the training evaluations, 256 paired blocks. Completions, ticket points, draws and
+turns are its self-play games over the 10M steps before. Every 10M steps:
+[data/2026-12-30-self-play-night.csv](data/2026-12-30-self-play-night.csv).)
+
+- **It started to rush too,** down to 0.06 completions at 40M, and then left the rush on its own
+  while the coefficient was still above 0.085. The fast trials passed that level within minutes.
+- **Then it stayed weak for 400M steps.** The coefficient kept its play loose, and its rating
+  flat near 1350, until about 0.055.
+- **Strength came in one stretch,** 500M to 1,500M. Completions dipped to 0.68 as it began, the
+  point where the trials lost theirs, and recovered.
+- **It was still improving, slowly.** The final agent scores 0.633 [0.606, 0.658] against itself
+  at 1.21B, 0.586 [0.561, 0.613] at 1.58B, 0.518 [0.490, 0.545] at 1.94B. The learning rate and
+  the coefficient had both reached their floors by 1.9B, so this doesn't say whether the method
+  or the schedule had run out.
+
+What made the difference is not isolated. The night differs from trial B in its length, in the
+speed of the fade and in starting at 0.1 instead of 0.2.
+
+### The finished agent
+
+Fresh decks, 1024 paired blocks per opponent, playing greedily:
+
+| against | score | its points a game: routes, tickets, longest | completed | theirs |
+| --- | --- | --- | --- | --- |
+| H3 | 0.950 | 95.6, +3.7, 96% of games | 1.07 | 46.7 |
+| H5 | 0.926 | 95.4, +4.6, 92% | 1.10 | 60.7 |
+| H6 | 0.877 | 93.8, +6.5, 83% | 1.20 | 74.3 |
+
+**Against every learned agent we have** (512 paired blocks each): October's rusher 0.956, league
+champion 0.964, `league1/main_0` to `main_3` 0.956 to 0.965, `exploiter_0` to `exploiter_3` 0.958
+to 0.969, the two probes 0.984 and 1.000, the ticket runs 0.991 and 0.999, the 4x network 0.985.
+Today's: the offer-visible rusher 0.952, trials A and B at 50M 0.931 and 0.919.
+
+**When it fails to beat H6** (286 of 2,048 games) H6 has finished 3.2 tickets instead of 2.1, and
+the agent 0.66 instead of 1.28 and has the longest route in 42% of games instead of 90%. It wins
+64%, 87% and 95% of the games in which it finishes no, one and two tickets.
+
+**It chooses its opening tickets by more than price.** The pair it keeps is worth 22.5 points, close
+to a random pair (23.3), yet replacing it with a random pair costs 59 Elo and with the two
+cheapest 34. A copy held to the two cheapest scores 0.393 against it.
+
+**The ticket rule no longer helps:** 0.408 [0.382, 0.434]. It plays its tickets better than that.
+
+**Late draws would be worth nothing to it as a bolted-on rule.** Draw once, late, if the unseen
+tickets make it pay on average; keep the best fit; build it:
+
+| draws when it has | drew in | score against itself |
+| --- | --- | --- |
+| 4 to 12 trains left, needing 3 or fewer | 9% of games | 0.502 [0.493, 0.511] |
+| 5 to 15, needing 4 or fewer | 18% | 0.496 [0.484, 0.510] |
+| 7 to 20, needing 6 or fewer | 54% | 0.439 [0.418, 0.462] |
+
+Its games against itself last 64 turns; Edwin's games against H6 lasted about 72. That leaves
+less time for a late ticket to pay.
+
+### Can it be beaten?
+
+PLAN.md §14.3 asks that a 30M-step exploiter warm-started from the agent score at most 0.55. Five
+challengers, each trained only against the final agent playing greedily, with October's exploiter
+settings unless noted, then scored on 512 fresh paired blocks:
+
+| starts from | learning rate | score |
+| --- | --- | --- |
+| the agent | 3e-4, as in October | 0.379 [0.350, 0.408] |
+| the agent | 1e-4 | 0.460 [0.431, 0.490] |
+| the agent | 3e-5, where its own training ended | 0.491 [0.467, 0.517] |
+| the agent, trained with its ticket credit | 1e-4 | 0.430 [0.403, 0.456] |
+| the Dec 30 rusher | 3e-4 | 0.064 [0.050, 0.081] |
+
+In October the rusher lost 0.812 to a fresh challenger, and the league champion 0.604 to one
+warm-started from the rusher.
+
+October's learning rate is too coarse for this agent: that copy got worse as it trained. The
+gentler copies kept their strength and still never pulled ahead. So we found no small change to
+its own play that beats it. A quite different style still might, and these tests would not have
+found it.
+
+**Against §14.3's bar:** hard to exploit, yes (0.491 at most, limit 0.55). At least 2050 on the
+panel, yes (2143). At least 0.55 against every ancestor, yes (0.956 at worst). A completed ticket a
+game against the panel, yes (1.07 to 1.20), but the same line asks for ticket draws in some games,
+and it made none in 2,048 games against H6.
+
+### Not done
+
+One run, not repeated, so nothing here separates the method from luck. Nobody has played it. It
+has not been trained or tested with more players or on another map.
+
+**Files.** `checks/` in the run's folder holds the final agent (`final.pt`), every check's output,
+the scripts, tonight's raw notes and the trials' logs. `runs/20261230-references` holds the two
+agents it was measured against during training.
+
+---
+
 ## 2026-12-30 — The ticket offer made visible: better choices, the same rush
 
 The December 29 review found that the encoder never writes the tickets on offer into the
