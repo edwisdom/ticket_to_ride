@@ -19,7 +19,7 @@ Ride (US map) over enough games to be sure.
 | | Today, 2026-12-30 |
 |---|---|
 | **We can say** | A correct, fast engine for the full game. An agent trained from scratch, in one night on one laptop, that beats every scripted bot and every earlier agent of ours and finishes its tickets. A clear case of a rating that misled us. |
-| **We can't say yet** | Anything about strong human players: Edwin is the only person who has played our bots, and nobody has played a learned one. That a second night would turn out the same. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
+| **We can't say yet** | Anything about strong human players: Edwin is the only person who has played our bots, and has played a learned one twice, winning once. That a second night would turn out the same. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
 
 ## Timeline
 
@@ -37,6 +37,7 @@ Ride (US map) over enough games to be sure.
 | Dec 29 | Fresh look at the project | The network was never shown the tickets it was choosing between |
 | Dec 30 | First agent trained with the offer visible | It chooses sensibly, still rushes, and is no stronger |
 | Dec 30 | A night of self-play from scratch | 2143. Beats every October agent at least 95% of the time, and finishes a ticket a game |
+| Dec 30 | First games between a person and a learned agent | One win each. The loss exposed a blind spot, and look-ahead that sees it beats the plain agent two games in three |
 
 ## Decisions, and why
 
@@ -158,9 +159,15 @@ run kept them. Judged by its ten-minute version, the idea would have been droppe
   points.
 - **The scripted bots can't rank learned agents.** Partway through the night the new agent rated
   1985, no higher than October's champions. It beat them 95% of the time.
-- **It is hard to exploit.** October's rusher lost 81% of its games to a new agent trained for ten
-  minutes to beat it. Four copies of the night's agent, each trained only to beat it, won 49% at
-  best. They all start from its own style, so a quite different one might still beat it.
+- **It looked harder to exploit than it is.** October's rusher lost 81% of its games to a new agent
+  trained for ten minutes to beat it. Four copies of the night's agent, each trained only to beat
+  it, won 49% at best. Hours later the same network, looking ahead, beat it 66% of the time. Our
+  guess: ten minutes of training doesn't find moves the original never tries.
+- **Looking ahead helps without any training.** Late in the game, the agent plays each legal move
+  out on many guesses at what it can't see. It changes about one move a game and wins two games
+  in three against itself. Against H6, whose habits it guesses wrong, we saw no gain.
+- **Knowing the other side's tickets would be worth more still:** 85% instead of 58%, with the
+  same look-ahead. In October, bots told the tickets gained about 10 Elo from blocking with them.
 - **It never learned to draw extra tickets, and that may not matter yet.** A late-draw rule bolted
   onto it broke even at best. Against itself it finishes in 64 turns, which leaves a late ticket
   little time to pay.
@@ -182,7 +189,9 @@ run kept them. Judged by its ten-minute version, the idea would have been droppe
 - **Measured against H6, Edwin and the night's agent look alike.** Edwin won 8 of 9, by 42 points
   on average; the agent wins 88%, by 34. They get there differently: Edwin finishes 2.8 tickets
   a game to its 1.2, and it scores more from routes and ends games sooner.
-- Nobody has played a learned agent yet.
+- **Edwin and the night's agent have won one game each** (Dec 30): 129 to 89, then 94 to 100. Edwin
+  finished all five tickets, the agent two of four. The agent outscored Edwin on routes both times.
+  The longest route went to the winner both times, once by a single train.
 
 ## The offer nobody showed (found Dec 29)
 
@@ -260,6 +269,30 @@ to it over a random one. That fits the two-causes story, but doesn't prove it: w
 the opponents, the starting point and the length. A night with the offer hidden would show
 whether seeing it was needed at all.
 
+## The gap nobody closed (found Dec 30)
+
+*The clearest single example we have of something a strong agent doesn't know.*
+
+**What happened.** In Edwin's second game against the night's agent, the agent's track was in two
+halves from turn 52. By turn 60 one more claim, Helena to Salt Lake City, would join them, finish a
+ticket and take the longest route. On turn 61 Edwin had the cards to take that route first. Edwin
+drew a ticket instead, the agent joined its halves on the next turn, and it won by 6.
+
+**How we found it.** We replayed the position hundreds of times with the hidden cards dealt again,
+trying every legal move. Taking the route won 94% of the time and drawing a ticket 52%. With the
+cards as they really lay, Edwin would have won 96 to 76.
+
+**Why it matters.** The agent doesn't know this move exists. Asked to play Edwin's seat, it gives
+the block no real chance (about 10⁻²¹), and it left its own gap open for ten turns. In self-play
+blocks are rare, about one every two games, so a gap seldom gets punished. That's our explanation,
+not something we've tested.
+
+**The tool misled us first.** The first replays called 35 of the last 80 decisions clear mistakes,
+most of them big ones. They were dealing the hidden cards again but keeping the opponent's real
+tickets. With those hidden too it was 19, and none of the agent's six cost more than 20 points of
+win rate. The test that settled it was real games: look-ahead against the plain agent, with nothing
+revealed.
+
 ## Other things that went wrong
 
 - **The plan feature was cut short** for 43–44% of open tickets in H3 games, because a
@@ -287,6 +320,8 @@ whether seeing it was needed at all.
   ten minutes of self-play from scratch beat it 86% of the time.
 - **A short test or a fair one.** Ten-minute trials are cheap. They also said no to a question
   whose answer, after a night, was yes.
+- **Training or thinking.** A night of training made the agent. A second of thought per move made
+  it better the same day. Thinking also shows what training missed.
 - **Proof or questions.** Exact checks are satisfying and caught real bugs. They also made us
   feel safer than we were.
 - **Strictness or continuity.** Old checkpoints refuse to load when the input changes. That
@@ -303,6 +338,8 @@ whether seeing it was needed at all.
 | Rating and tickets completed during training, before and after the fix | [data/2026-12-30-offer-visible.csv](data/2026-12-30-offer-visible.csv) |
 | How fast ticket draws disappear | [data/2026-12-30-ticket-draws.csv](data/2026-12-30-ticket-draws.csv) |
 | How close unseen tickets are for Edwin, H6 and the agents | WORKLOG, 2026-12-30 |
+| What look-ahead is worth, by when it starts and whether tickets are known | WORKLOG, 2026-12-30 |
+| The board at turn 61 of Edwin's second game, with the gap marked | `play-copy.db` in `2026-12-30-first-games`, below |
 | Strength and tickets finished through the night, as the variety bonus fades | [data/2026-12-30-self-play-night.csv](data/2026-12-30-self-play-night.csv) |
 | The same for the trials that lost their tickets | [data/2026-12-30-self-play-trials.csv](data/2026-12-30-self-play-trials.csv) |
 
@@ -313,7 +350,7 @@ October's curve: 356 at the start, 1518 at 10M decisions, 1654 at 20M, 1739 at 3
 `.claude/worktrees/game-ui-heuristic-testing-faef81/runs` and Edwin's games against H6 in
 `.claude/worktrees/rtk-removal-f18a26/runs/play.db`. There is one copy of both, in
 `.claude/worktrees/eager-driscoll-1a583f/runs/backup-october`. Everything from December 29 and 30
-is in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`,
+is in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`, `2026-12-30-first-games`,
 `20261230-001513-offer-visible-nogit` and `20261230-013142-selfplay-night-nogit`, whose `checks/`
 holds the night's final agent (also at `champions/self-play-night.pt`, the name it has in the
 game). Games people play against it go in `play.db` there. Cleaning up that worktree would delete
@@ -335,7 +372,9 @@ We have found no published claim of a superhuman Ticket to Ride bot, after one s
 
 - What brought the tickets: the slow fade, the longer run, the visible offer, or luck?
 - How much do two runs differ by luck alone? Every setting so far has been run once.
-- How good is the night's agent against a strong person?
+- How good is the night's agent against a strong person? Two games with Edwin can't say.
+- Does look-ahead still help against someone whose habits it can't predict?
+- Can the network learn to guess the other side's tickets, and how much of the 85% would that buy?
 - What limits it now: the training time, the schedule, the size of the network?
 - How strong are the best two-player US-map players, and how would we get games with them?
-- How much would search add, and is it needed at all?
+- Would self-play that looks ahead teach the network to block, so that it needs less look-ahead?

@@ -433,6 +433,16 @@ keeps every seat's tickets and any open offer as they are (`ttr_core::resample`)
 opponent's tickets or offer leaking into a view would pass that test. Those are asserted
 directly (`tests/unit/web/test_masking.py`); a new hidden field needs the same.
 
+### Playing on from `resample_from_infoset` cheats: it keeps the other side's real tickets
+
+The sampler redeals cards, not tickets (above), so a search built on it plays against an opponent
+whose tickets it knows, and nothing looks broken. It just looks too good: on USA with two players,
+look-ahead from 20 trains scored 0.850 against the plain agent that way and 0.583 with the tickets
+dealt again too. Judging moves in finished games went wrong the same way, with about twice as many
+clear mistakes and far bigger ones. **Not fixed in the engine yet.** The redeal that hides tickets
+is a trial patch, `runs/2026-12-30-first-games/look-ahead-engine.patch` (not in git; WORKLOG,
+2026-12-30), and it has to land before any search does.
+
 ### A one-block bootstrap is a point, not an interval
 
 Resampling a single seed block draws the same games every time, so a competitor with one

@@ -5,6 +5,97 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-30 — The first games against a person, and a test of look-ahead
+
+Edwin played the night's agent twice and each won once. The game the agent won turned on a gap in
+its own track: Edwin could have closed it and didn't, and the agent had left it open for ten
+turns. The agent's network finds that move once it is allowed to look ahead. Used late in the
+game, with the other side's tickets hidden, look-ahead beats the plain agent 0.662 [0.620, 0.705].
+Nothing was trained, and none of it is in the main code.
+
+### The two games
+
+| | game 1: Edwin | agent | game 2: Edwin | agent |
+| --- | --- | --- | --- | --- |
+| routes | 83 | 93 | 70 | 88 |
+| tickets | +36, 2 of 2 | −4, 1 of 2 | +24, 3 of 3 | +2, 1 of 2 |
+| longest route | 10 (41 trains) | 0 (40) | 0 (37) | 10 (44) |
+| total | **129** | 89 | 94 | **100** |
+
+Both rated; Edwin moved first in game 1 and second in game 2. Nobody claimed a route before turn
+34, and the games took 64 and 65 turns. No claim by either player lengthened an open ticket of the
+other by 2 trains or more. The agent seldom does that at all: 0.26 such claims a game against
+itself (100 seats), 0.02 that put a ticket out of reach.
+
+### How positions were judged
+
+By playouts. Deal again what the player to move cannot see, try each move on the same redeals, and
+let the agent's network play both seats greedily to the end. Moves are screened on a few redeals
+and the best ones judged on fresh ones.
+
+**The first version knew too much.** The engine's redeal (`resample.rs`) keeps the other side's
+real tickets. With it, 35 of the 80 decisions from turn 33 on seemed to have a clearly better move
+(0.08 or more in win rate, and 2.5 standard errors), by a median of 0.47 for the agent's. With the
+tickets dealt again as well it is 19 of 80: 6 of the agent's 41, by 0.20 at most, and 13 of
+Edwin's 39, by 0.46 at most. Edwin's count means less, because the agent stands in for Edwin in
+the playouts and does not follow Edwin's plan.
+
+### Game 2, turn 61
+
+| Edwin's options | win rate | margin |
+| --- | --- | --- |
+| claim Helena–Salt Lake City with 3 locomotives | 0.94 | +28 |
+| claim Denver–Helena, the agent's choice in that seat | 0.75 | |
+| draw tickets, as played | 0.52 | +2 |
+
+(250 redeals, tickets hidden; the claim beats the draw by 0.42 ± 0.03.) With the agent's real
+tickets it is 0.88 against 0.07, and with the cards as they lay, 96 to 76 instead of 94 to 100.
+The network gives that claim a probability of about 1e-21.
+
+From turn 52 the agent's track was in two halves: Helena, Omaha, Duluth and Winnipeg in the north,
+Denver through Los Angeles to Houston in the south. It claimed two other routes, reached Salt Lake
+City on turn 60 and joined the halves on turn 62. That made the longest route and finished
+Duluth–Houston, a swing of 36 points before counting the claim itself. The two routes through Salt
+Lake City were already the agent's best moves on turns 52 and 54, and Edwin's best to take away on
+turns 53 and 55.
+
+In game 1 the agent's biggest mistake was its opening choice. It kept Montreal–New Orleans and
+Oklahoma City–Sault St. Marie (0.28) over Montreal–New Orleans and Boston–Miami (0.53; 800 redeals,
+± 0.02).
+
+### Look-ahead in real games
+
+Once either side has N trains or fewer, one player tries every legal move (one payment per route)
+on 12 redeals, then the best five and its usual move on 100 to 200 fresh ones. It changes its move
+only for a gain of 0.05 and 2.5 standard errors. Same decks from both seats, against the plain
+agent:
+
+| starts at | other side's tickets | score | games | moves changed a game |
+| --- | --- | --- | --- | --- |
+| 12 trains | hidden | 0.585 [0.545, 0.625] | 200 | 0.5 |
+| 20 | hidden | 0.583 [0.530, 0.636] | 120 | 0.7 |
+| 30 | hidden | 0.655 [0.600, 0.710] | 200 | 1.1 |
+| 30, and the opening tickets | hidden | 0.675 [0.610, 0.740] | 120 | 1.0 |
+| the opening tickets only | hidden | 0.508 [0.472, 0.545] | 120 | 0.1 |
+| 20 | **known** | 0.850 [0.792, 0.908] | 120 | 1.5 |
+| never (control) | | 0.500 | 20 | 0 |
+
+- **It is a real gain without training:** +117 Elo [+85, +151] over the two 30-train rows.
+- **It had a perfect model of its opponent,** the same network. Against H6, which it models
+  wrongly, it scored 0.885 [0.837, 0.933] and the plain agent 0.860 [0.810, 0.910] on the same 200
+  decks and seats: no difference we can see. It started at 20 trains there and changed 0.15 moves a
+  game, against 0.7 in the same test against itself. What it is worth against a person is unknown.
+- **Knowing the tickets is worth more than looking ahead.** That is why search must not be built on
+  the engine's redeal as it stands, and why guessing the tickets deserves a try.
+- **The night's agent is easier to beat than its five challengers suggested.** They reached 0.491
+  at best. It still meets the letter of PLAN.md §14.3's exploiter test, but that test missed this.
+- About 0.8 s a decision on one core.
+
+**Files.** `runs/2026-12-30-first-games`: scripts, output, a copy of both games, and
+`look-ahead-engine.patch`, the redeal that hides tickets.
+
+---
+
 ## 2026-12-30 — Self-play from scratch overnight: strength and tickets together
 
 One laptop night of pure self-play from random weights gives the strongest agent so far, and the
