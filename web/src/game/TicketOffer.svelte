@@ -58,7 +58,15 @@
     left: 50%;
     bottom: 4%;
     transform: translateX(-50%);
+    display: flex;
+    flex-direction: column;
+    width: max-content;
     max-width: 96%;
+    max-height: 92%;
+  }
+  /* On a narrow board the tickets wrap: a row that cannot wrap hides the third. */
+  .offer .body {
+    overflow-y: auto;
   }
   .offer header span {
     font-size: 13px;
@@ -66,6 +74,8 @@
   }
   .tickets {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
     gap: 10px;
   }
   .pick {
