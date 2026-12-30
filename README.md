@@ -40,13 +40,14 @@ engine is checked against:
 | Rust, 8 performance cores | 0.021 | ~303,000 |
 | *(the retired Python engine)* | *6.6* | *~980* |
 
-A training step also needs an observation (3,355 floats on USA) and a legal-action mask.
-The encoder costs 8.9 µs per observation from scratch and 4.6 µs with its per-seat cache,
-on one thread (126.9 before Phase 3.2), and `VecEnv` -- one call per batch, buffers
-written in place -- runs observe + mask + step at **~980,000 env-steps/s** over 1024 USA 2P
-games (`ttr bench --suite vecenv`).
+A training step also needs an observation (3,511 floats on USA) and a legal-action mask.
+The encoder costs 12.0 µs per observation from scratch and 7.1 µs with its per-seat cache,
+on one thread (126.9 before Phase 3.2). `VecEnv` -- one call per batch, buffers written in
+place -- ran observe + mask + step at **~980,000 env-steps/s** over 1024 USA 2P games when
+Phase 3.2 ended (`ttr bench --suite vecenv`). The observation has grown since: side by side,
+version 3 runs about a sixth slower than version 2.
 
-On an M2 Max. 382 Rust tests (and 7 `#[ignore]`d sweeps) and 231 Python tests; ttr-core line
+On an M2 Max. 386 Rust tests (and 7 `#[ignore]`d sweeps) and 236 Python tests; ttr-core line
 coverage 96%.
 
 Seven scripted agents, H0–H6, rated over 21,000 paired games in a few seconds. **H3 is the
@@ -172,8 +173,10 @@ uv run ttr serve --agents h1,h2,h3,h4,h5,h6,ppo:runs/<run>/checkpoints/best.pt
 Each run gets its own directory under `runs/`: the manifest (git sha and dirty flag,
 encoder contract, device), the config, `metrics.jsonl` -- the record; TensorBoard renders
 it -- and self-describing checkpoints that refuse to load under a different encoder
-contract. Opponents are scripted tiers chosen where the learner scores about half, a league
-of its own past checkpoints with the tiers kept as anchors, or one frozen checkpoint.
+contract. One exception: when the observation has only gained features at its end, an older
+checkpoint still plays, on the features it learned; it cannot be trained further.
+Opponents are scripted tiers chosen where the learner scores about half, a league of its own
+past checkpoints with the tiers kept as anchors, or one frozen checkpoint.
 `ttr league` alternates: the main agent trains against a growing population, then an exploiter
 trained only against it joins -- its score is the agent's approximate exploitability. Every
 few million steps the agent plays H3, H5 and H6 on fixed seed blocks, both seatings, and

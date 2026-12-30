@@ -39,5 +39,5 @@ exclude_re = [
     'graph\.rs:648:71: replace \| with \^ in Trail::best_from',
     # Treating an unheld colour's reach as the wilds alone: every reach is `.max(wilds)`
     # afterwards anyway.
-    'obs\.rs:784:22: replace > with >= in segment_dynamic',
+    'obs\.rs:862:22: replace > with >= in segment_dynamic',
 ]

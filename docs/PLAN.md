@@ -160,6 +160,9 @@ Four boundaries that carry weight:
    `OBS_VERSION` and `ACTION_SPACE_VERSION`, baked into every checkpoint; loading a mismatched checkpoint is
    a hard error. Over a months-long league this is the difference between "old checkpoints fail loudly" and
    "old checkpoints silently play garbage and corrupt your Elo table."
+   *(Since `OBS_VERSION` 3: new features go after all the old ones, and a checkpoint trained on what the
+   observation begins with still plays, reading only that. It cannot be trained further. The rule is
+   `leading` in `rl/encode`; a version that changes an old feature still refuses every older checkpoint.)*
 3. **`eval/` does not import `rl/`.** Neural agents come through `agents/registry.py`, which lazy-imports
    torch only for specs like `ppo:runs/x/best.pt`. The arena is then a general tournament tool.
 4. **`ui/render/projection.py` is shared by terminal and web**, so both derive from one lat/lon table.
@@ -440,6 +443,9 @@ in TTR. It gives a free N× data multiplier and lets one net play any seat.
 | Piles | deck/discard/ticket-deck sizes, **discard composition (9)**, **`unseen[c]` (9)** |
 | Per opponent ×4 | trains, score, hand size, ticket count, **`certain[c]` (9)**, `max_possible[c]` (9), n_blind_draws, longest chain, segments claimed |
 | Phase/clock | phase one-hot, `draws_left`, final-turn countdown, turn index, score rank, gap to leader |
+| Tickets on offer ×3 *(`OBS_VERSION` 3)* | to the seat choosing only: which ticket, points, connected, `is_dead`, `remaining_cost` + thermometer |
+| Keeps ×7 *(`OBS_VERSION` 3)* | per subset of the offer: points, cheapest tree with my open tickets, my trains less that |
+| Public *(`OBS_VERSION` 3)* | my longest chain, my own `certain[c]` (9), pass streak, turn index unclipped |
 
 **`remaining_cost` is the single most important engineered feature in the project.** Static segment
 properties (length, color, endpoints) go into a learned per-segment embedding rather than the vector.
@@ -730,7 +736,8 @@ determinism level), `config.resolved.toml`, `workdir.patch`, `metrics.jsonl`, `t
 
 Checkpoints **self-describe their architecture and encoder contract** so `ttr arena` can load any historical
 checkpoint months later: `{format_version, step, arch{class,kwargs}, obs_version, action_space_version,
-model_state, optim_state, rng, config_hash, git_sha, run_id, elo}`. Refuse to load on version mismatch.
+model_state, optim_state, rng, config_hash, git_sha, run_id, elo}`. Refuse to load on version mismatch
+*(but see §2, boundary 2, for an observation that only grew)*.
 `ttr gc` keeps last-N + every-K + `best.pt` + **every checkpoint ever promoted into the league pool**
 (permanent — they're your opponents), stripping optimizer state from older ones.
 
@@ -886,7 +893,7 @@ determinization validator passes on 1M samples.
 | **3.4** (3–5 d) | *Revision 1, tentative.* PPO spike on TTR-mini 2P, plus the `VecEnv` RL additions it forces: returns before reset, seat→policy routing with scripted opponents stepping in Rust, aux targets, game-record export (§14.1) | beats random ≥95% within 2M steps (§13 ablation 4); beats H1 on mini; `mask_violations == 0`; measured steps/s on MPS and on a Modal GPU replace the §9 estimates |
 | **4** (5–8 d) | *Revision 2: the web client (§14.2).* Engine bindings for one decision at a time with the heuristics' reasoning; a FastAPI game server and play store; a Svelte client with a board in the physical game's style, spectating and post-game review; human ratings. *(Was: `HumanAgent`, projection + lat/lon, terminal client, `ttr play`, `ttr replay`.)* | you play full 2P games against H3 and H4 on both maps without confusion; every game rebuilds from the store; the masking test passes; your rating sits on the bot leaderboard with an interval; **you lose to H3 at least once** |
 | **5** (3–4 d) | Planned API revision pass (§8.1); determinization sampler + validator + particle filter; flat MC; SO-ISMCTS | ISMCTS-1000 beats H4 with SPRT-confirmed Δelo >+100; **strength monotone in sim count (200<500<1000<2000)** — the canonical proof the search is correct; validator passes 1M samples *(Revision 3: folded into Phase 7, §14.3)* |
-| **6** (4–6 d) | `rl/encode` (versioned); nets; vec env; PPO; league; tracking; run dirs/manifests/checkpoints *(Revision 1 adds: history features as `OBS_VERSION` 2 and the history-probe experiment, §14.1; **now version 3** — 2 went to the plan-walk fix before Phase 3.4, see WORKLOG 2026-10-17)* | run dir complete and `--resume` continues the same trajectory; **`mask_violations == 0` throughout**; ~~beats H3 by ~40M steps and H4 ≥65%~~ *(Revision 3: replaced by §14.3's bar)*; checkpoints refuse to load under a bumped `OBS_VERSION`; `points_per_train` visibly rises; history probe reported either way |
+| **6** (4–6 d) | `rl/encode` (versioned); nets; vec env; PPO; league; tracking; run dirs/manifests/checkpoints *(Revision 1 adds: history features as `OBS_VERSION` 2 and the history-probe experiment, §14.1; **now version 4** — 2 went to the plan-walk fix before Phase 3.4 and 3 to the tickets on offer, see WORKLOG 2026-10-17 and 2026-12-30)* | run dir complete and `--resume` continues the same trajectory; **`mask_violations == 0` throughout**; ~~beats H3 by ~40M steps and H4 ≥65%~~ *(Revision 3: replaced by §14.3's bar)*; checkpoints refuse to load under a bumped `OBS_VERSION`; `points_per_train` visibly rises; history probe reported either way |
 | **7** (1–2 w) | Batched ISMCTS + learned prior/value + belief head; AZ trainer; PFSP league | R2 beats the PPO agent (SPRT); Elo rises monotonically over ≥5 promotion generations; `cycle_fraction` tracked; BR-probe exploitability trending down; a 24 h unattended run completes |
 | **8** | Transformer net + color-symmetry regularizer; introspection overlay for learned agents *(Revision 2: the web UI itself moved to Phase 4)*; public deployment and human gauntlet; optional R-NaD / Deep-CFR-on-mini | **beats you consistently**; your Elo lands on the same leaderboard as the bots |
 
@@ -1033,7 +1040,7 @@ Phase 6 is then re-planned from what it measures.
   real check that the heuristics are strong. `ttr replay` moves to Phase 8's web UI. *(Superseded by
   Revision 2: Phase 4 is the web client, §14.2. The exit criterion survives.)*
 - **Phase 6** gains:
-  - Cheap history features as `OBS_VERSION` 2 *(now 3: version 2 fixed the plan walk and two quirks before Phase 3.4 — WORKLOG 2026-10-17)*: claim turn per segment, tickets I returned, face-up
+  - Cheap history features as `OBS_VERSION` 2 *(now 4: version 2 fixed the plan walk and two quirks before Phase 3.4, version 3 added the tickets on offer — WORKLOG 2026-10-17, 2026-12-30)*: claim turn per segment, tickets I returned, face-up
     colours each opponent passed on, when each opponent last drew tickets.
   - **The history probe:** a supervised classifier predicting opponents' tickets from H4 self-play
     games, given (a) the observation versus (b) the observation plus action history. If (b) isn't
@@ -1254,7 +1261,7 @@ with diversity in style first: ticket-playing members -- behaviour-cloned H5/H6,
 about two tickets a game, kept near that prior by a KL term as AlphaStar kept its league near
 its supervised policy -- and exploiters initialized away from the main agent, since one
 warm-started from it inherits its style; a higher forced-draw rate; opponents sampled from the
-population's equilibrium (PSRO's meta-Nash over the payoff matrix) if PFSP starts to cycle. 6.2, the history features (`OBS_VERSION` 3) and the history probe
+population's equilibrium (PSRO's meta-Nash over the payoff matrix) if PFSP starts to cycle. 6.2, the history features (`OBS_VERSION` 4) and the history probe
 (§14.1), and the opponent-ticket belief head (§6.3), which R2's belief-driven determinization
 needs anyway. Runs stay local: an iteration is ~25 minutes.
 

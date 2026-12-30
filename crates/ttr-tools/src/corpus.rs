@@ -14,7 +14,8 @@
 //!   observation at every `SAMPLE_EVERY`-th position and at the end.
 //! * **Heuristic games**: H3 self-play with the actions stored, a chain and an observation
 //!   digest each -- positions a competent player reaches, which random play rarely does.
-//!   Storing the actions means a re-tuned H3 cannot break the check.
+//!   Storing the actions means a re-tuned H3 cannot break the check, and re-signing replays
+//!   them, so it cannot swap the games either.
 //!
 //! **The chain** is blake2b-64 over, for every position from setup to the end: `state_hash`
 //! and `position_hash` (u64 each), the legal-action count (u16) and the sorted legal actions
@@ -307,8 +308,11 @@ pub fn current_header(map: &str, n_players: usize) -> Header {
     }
 }
 
-/// Generate one configuration's corpus with this build.
-pub fn generate(map: &str, n_players: usize) -> Corpus {
+/// Record one configuration's corpus with this build.
+///
+/// `recorded`, if given, is the corpus being re-signed: its H3 games are replayed, not
+/// played again, because H3 is re-tuned between versions and would play different ones.
+pub fn generate(map: &str, n_players: usize, recorded: Option<&Corpus>) -> Corpus {
     let game = game(map, n_players);
     let label = format!("{map} {n_players}P");
     let random: Vec<Trace> = (0..RANDOM_SEEDS)
@@ -321,8 +325,11 @@ pub fn generate(map: &str, n_players: usize) -> Corpus {
     let heuristic: Vec<Trace> = (0..HEURISTIC_SEEDS)
         .into_par_iter()
         .map(|seed| {
-            heuristic_trace(&game, u64::from(seed), true)
-                .unwrap_or_else(|e| panic!("{label} heuristic seed {seed}: {e}"))
+            match recorded.map(|corpus| &corpus.heuristic[seed as usize].actions) {
+                Some(actions) => replay_trace(&game, u64::from(seed), actions, true),
+                None => heuristic_trace(&game, u64::from(seed), true),
+            }
+            .unwrap_or_else(|e| panic!("{label} heuristic seed {seed}: {e}"))
         })
         .collect();
     Corpus {

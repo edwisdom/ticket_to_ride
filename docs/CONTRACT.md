@@ -338,8 +338,9 @@ re-signed only at a version bump.
 
 An `OBS_VERSION` bump changes the observation digests and nothing else, so its re-sign is
 two steps: `gen-corpus --check --play-only` first, which must pass -- every game's play,
-scores and hash chain unchanged -- and only then `--write`. That is how version 2 was
-signed (2026-10-17).
+scores and hash chain unchanged -- and only then `--write`. That is how versions 2
+(2026-10-17) and 3 (2026-12-30) were signed. `--write` replays the recorded H3 games rather
+than playing new ones: H3 has been re-tuned since they were recorded, and plays others now.
 
 ---
 

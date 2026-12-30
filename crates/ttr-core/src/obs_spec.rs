@@ -11,6 +11,11 @@
 //! the Elo table". **Any change to this table -- a field, a width, an order, a kind -- is
 //! an `OBS_VERSION` bump**, and re-signs the golden corpus.
 //!
+//! **New blocks go at the end.** A checkpoint trained on the blocks this table begins with
+//! still plays, reading only those (`leading` in `ticket_to_ride/rl/encode`). It is matched
+//! by a digest of the blocks it knows -- names, order, widths, kinds and descriptions -- so
+//! editing even a description in an old block retires every older checkpoint.
+//!
 //! Widths are symbolic where they depend on the board ([`Width`]), so one table describes
 //! the 36-city USA map and 14-city TTR-mini. Slot counts the *network* must see as fixed --
 //! opponent slots above all -- are pinned to the maximum seat count so one net plays any
@@ -36,6 +41,7 @@
 
 use std::sync::OnceLock;
 
+use crate::actions::N_KEEP_ACTIONS;
 use crate::board::{Board, FACEUP_SLOTS, MAX_PLAYERS, all_boards};
 
 /// Bumped whenever the table below changes shape or meaning. Baked into every checkpoint.
@@ -46,11 +52,18 @@ use crate::board::{Board, FACEUP_SLOTS, MAX_PLAYERS, all_boards};
 ///   zero-cost track; `extends_my_chain` means touching a city my track reaches (1 read the
 ///   union-find, and missed each component's root city); and own-hand counts divide each
 ///   card type by its own printed count (1 divided locomotives by the colour count).
-pub const OBS_VERSION: u32 = 2;
+/// - **3**: version 2 unchanged, then three blocks after it. `offer` and `keep` show the
+///   tickets on offer to the seat choosing (2 wrote a ticket's details only once it was
+///   held, so an agent chose its tickets blind); `public` holds the rest of what the seat to
+///   act can see. `tests/obs_visible.rs` checks that nothing visible is left out.
+pub const OBS_VERSION: u32 = 3;
 
 /// Opponent slots are fixed at the maximum table size so one network plays any seat count;
 /// unused slots are zeroed and carry a `present` flag.
 pub const OPPONENT_SLOTS: usize = MAX_PLAYERS - 1;
+
+/// The most tickets ever on offer at once: the `offer` block's slots, in offer order.
+pub const OFFER_SLOTS: usize = 3;
 
 /// Thermometer bucket edges. A thermometer beats a raw count for a network because "at
 /// least three" is a linearly separable question and "exactly three" is not.
@@ -79,6 +92,8 @@ pub enum Width {
     ColorsOrGray,
     /// Free, me, then every opponent slot.
     Owner,
+    /// One per ticket on the board.
+    TicketIds,
 }
 
 /// Which entities a block repeats over.
@@ -89,6 +104,10 @@ pub enum Repeat {
     Tickets,
     Opponents,
     Faceup,
+    /// The slots of a ticket offer.
+    Offer,
+    /// The keep actions, in action order: mask 1 first.
+    KeepMasks,
 }
 
 /// One named run of floats inside a block.
@@ -118,7 +137,7 @@ const fn f(name: &'static str, width: Width, kind: Kind, doc: &'static str) -> F
 }
 
 use Kind::{Flag, Ratio};
-use Width::{CardTypes, CardTypesOrEmpty, ColorsOrGray, Fixed, Owner};
+use Width::{CardTypes, CardTypesOrEmpty, ColorsOrGray, Fixed, Owner, TicketIds};
 
 /// The table. Order is layout: blocks in sequence, fields in sequence within a block.
 pub const FEATURE_SPEC: &[BlockDef] = &[
@@ -435,6 +454,84 @@ pub const FEATURE_SPEC: &[BlockDef] = &[
             ),
         ],
     },
+    BlockDef {
+        name: "offer",
+        repeat: Repeat::Offer,
+        fields: &[
+            f(
+                "present",
+                Fixed(1),
+                Flag,
+                "A ticket is on offer to me in this slot.",
+            ),
+            f("ticket", TicketIds, Flag, "One-hot: which ticket."),
+            f("points", Fixed(1), Ratio, "Its value, normalized."),
+            f("connected", Fixed(1), Flag, "My network already joins it."),
+            f("is_dead", Fixed(1), Flag, "No route is left."),
+            f(
+                "remaining_cost",
+                Fixed(1),
+                Ratio,
+                "Train cars it would need, normalized.",
+            ),
+            f(
+                "cost_thermometer",
+                Fixed(COST_BUCKETS.len()),
+                Flag,
+                "Buckets over that cost.",
+            ),
+        ],
+    },
+    BlockDef {
+        name: "keep",
+        repeat: Repeat::KeepMasks,
+        fields: &[
+            f(
+                "points",
+                Fixed(1),
+                Ratio,
+                "Total value of the tickets this keep takes.",
+            ),
+            f(
+                "cost",
+                Fixed(1),
+                Ratio,
+                "Cheapest tree over them and my open tickets.",
+            ),
+            f("slack", Fixed(1), Ratio, "My trains less that cost."),
+        ],
+    },
+    BlockDef {
+        name: "public",
+        repeat: Repeat::Once,
+        fields: &[
+            f(
+                "my_longest_chain",
+                Fixed(1),
+                Ratio,
+                "My longest trail so far, on the scale of each opponent's longest_chain.",
+            ),
+            f(
+                "my_certain",
+                CardTypes,
+                Ratio,
+                "Cards I am publicly known to hold: what every opponent's certain says of me.",
+            ),
+            f(
+                "pass_streak",
+                Fixed(1),
+                Ratio,
+                "Passes in a row up to this turn, over the seats; the game ends at 1.",
+            ),
+            f(
+                "turn",
+                Fixed(1),
+                Ratio,
+                "Turn index on the scale of clock.turn but never clipped: most five-player \
+                 games run past the clip.",
+            ),
+        ],
+    },
 ];
 
 // ---------------------------------------------------------------------------
@@ -489,6 +586,7 @@ fn resolve_width(width: Width, board: &Board) -> usize {
         Width::CardTypesOrEmpty => board.n_card_types + 1,
         Width::ColorsOrGray => board.n_colors + 1,
         Width::Owner => 2 + OPPONENT_SLOTS,
+        Width::TicketIds => board.n_tickets,
     }
 }
 
@@ -520,6 +618,8 @@ pub fn resolve(board: &Board) -> ObsSpec {
             Repeat::Tickets => board.n_tickets,
             Repeat::Opponents => OPPONENT_SLOTS,
             Repeat::Faceup => FACEUP_SLOTS,
+            Repeat::Offer => OFFER_SLOTS,
+            Repeat::KeepMasks => usize::from(N_KEEP_ACTIONS),
         };
         blocks.push(ObsBlock {
             name: def.name,
@@ -557,11 +657,11 @@ mod tests {
     use crate::hashing::hash128_hex;
 
     /// The layout as blake2b-128 over `map size` / `block count stride offset` /
-    /// `field offset width` lines, and the versions signed under it. Taken from the
-    /// generated table this module replaced, so the move from Python-generated to
-    /// hand-maintained is proven layout-preserving; version 2 changed values, not layout.
-    const LAYOUT: &str = "ebdd9a514988b2eb6533c1921c2602d3";
-    const LAYOUT_VERSIONS: &[u32] = &[1, 2];
+    /// `field offset width` lines, and the versions signed under it. Versions 1 and 2 shared
+    /// a layout; version 3 keeps it whole as its leading blocks, which the checkpoint loader
+    /// relies on and `tests/unit/rl/test_checkpoint.py` pins.
+    const LAYOUT: &str = "5356c24305a7648805184918c2e075ab";
+    const LAYOUT_VERSIONS: &[u32] = &[3];
 
     #[test]
     fn the_layout_is_the_one_the_corpus_was_signed_under() {
@@ -635,6 +735,8 @@ mod tests {
             assert_eq!(count("tickets"), board.n_tickets);
             assert_eq!(count("opponents"), OPPONENT_SLOTS);
             assert_eq!(count("faceup"), FACEUP_SLOTS);
+            assert_eq!(count("offer"), OFFER_SLOTS);
+            assert_eq!(count("keep"), usize::from(N_KEEP_ACTIONS));
             assert_eq!(
                 width("segment_static", "required_color"),
                 board.n_colors + 1
@@ -649,6 +751,8 @@ mod tests {
                 TRAIN_BUCKETS.len()
             );
             assert_eq!(width("clock", "seats"), MAX_PLAYERS);
+            assert_eq!(width("offer", "ticket"), board.n_tickets);
+            assert_eq!(width("public", "my_certain"), board.n_card_types);
 
             let mut at = 0;
             for block in &spec.blocks {

@@ -25,7 +25,7 @@ from torch import nn
 
 from ticket_to_ride.eval.lockstep import play_lineup
 from ticket_to_ride.rl import checkpoint, nets
-from ticket_to_ride.rl.encode import Contract
+from ticket_to_ride.rl.encode import Contract, contract
 from ticket_to_ride.rl.shaping import TicketPotential
 
 #: The behaviour probe: this many seed blocks against H3, both seatings, from this root.
@@ -125,10 +125,12 @@ class LearnedAgent:
 
     @torch.inference_mode()
     def _forward(self, state: ttr_rust.State) -> tuple[torch.Tensor, float, float]:
-        if state.observation_size != self.contract.obs_size:
+        # The board's size in this build, which an older checkpoint reads only the start of.
+        board = contract(self.contract.map_name, self.contract.n_players)
+        if state.observation_size != board.obs_size:
             raise ValueError(
-                f"this agent plays {self.contract.map_name} ({self.contract.obs_size} "
-                f"observation features), not a {state.observation_size}-feature board"
+                f"this agent plays {board.map_name} ({board.obs_size} observation "
+                f"features), not a {state.observation_size}-feature board"
             )
         obs = torch.tensor(state.observation(state.current_player()), dtype=torch.float32)
         mask = torch.frombuffer(bytearray(state.legal_action_mask()), dtype=torch.uint8).bool()

@@ -10,11 +10,11 @@
 //! directly in `f32` happens to agree over every divisor used today --
 //! `double_rounding_does_not_bite_over_the_ranges_used` checks that rather than assuming it
 //! -- but it agrees by luck of the ranges, and a new feature with a different divisor could
-//! double-round differently in one slot out of 3355.
+//! double-round differently in one slot.
 //!
 //! **Cost.** Nearly all of an observation is graph work that depends only on the board and
 //! the observing seat's tickets ([`Derived`]): the all-pairs table, the Steiner DP,
-//! fragility's searches, the opponents' longest trails. [`encode_cached`] keeps it per seat
+//! fragility's searches, every seat's longest trail. [`encode_cached`] keeps it per seat
 //! in an [`EncoderCache`] and skips it whenever a step changed neither -- card draws, about
 //! half of all steps. [`encode`] recomputes everything; the two write identical buffers.
 
@@ -154,6 +154,23 @@ struct Layout {
     my_ticket_count: usize,
     score_rank: usize,
     gap_to_leader: usize,
+    offer: Blk,
+    offer_present: usize,
+    offer_ticket: usize,
+    offer_points: usize,
+    offer_connected: usize,
+    offer_is_dead: usize,
+    offer_cost: usize,
+    offer_cost_therm: usize,
+    keep: Blk,
+    keep_points: usize,
+    keep_cost: usize,
+    keep_slack: usize,
+    public: Blk,
+    my_longest_chain: usize,
+    my_certain: usize,
+    pass_streak: usize,
+    turn_unclipped: usize,
 }
 
 impl Layout {
@@ -278,6 +295,35 @@ impl Layout {
             score_rank: "score_rank",
             gap_to_leader: "gap_to_leader",
         });
+        let (
+            offer,
+            offer_present,
+            offer_ticket,
+            offer_points,
+            offer_connected,
+            offer_is_dead,
+            offer_cost,
+            offer_cost_therm,
+        ) = resolve!(spec, "offer", {
+            offer_present: "present",
+            offer_ticket: "ticket",
+            offer_points: "points",
+            offer_connected: "connected",
+            offer_is_dead: "is_dead",
+            offer_cost: "remaining_cost",
+            offer_cost_therm: "cost_thermometer",
+        });
+        let (keep, keep_points, keep_cost, keep_slack) = resolve!(spec, "keep", {
+            keep_points: "points",
+            keep_cost: "cost",
+            keep_slack: "slack",
+        });
+        let (public, my_longest_chain, my_certain, pass_streak, turn_unclipped) = resolve!(spec, "public", {
+            my_longest_chain: "my_longest_chain",
+            my_certain: "my_certain",
+            pass_streak: "pass_streak",
+            turn_unclipped: "turn",
+        });
 
         Self {
             size: spec.size,
@@ -339,6 +385,23 @@ impl Layout {
             my_ticket_count,
             score_rank,
             gap_to_leader,
+            offer,
+            offer_present,
+            offer_ticket,
+            offer_points,
+            offer_connected,
+            offer_is_dead,
+            offer_cost,
+            offer_cost_therm,
+            keep,
+            keep_points,
+            keep_cost,
+            keep_slack,
+            public,
+            my_longest_chain,
+            my_certain,
+            pass_streak,
+            turn_unclipped,
         }
     }
 }
@@ -371,7 +434,8 @@ fn layout_for(map: &str) -> &'static Layout {
 /// [`EncoderCache`] reuse it. Fixed-size throughout, so computing one allocates nothing.
 /// My crossing costs and the all-pairs table over them are built once, and every distance
 /// read -- ticket costs, the Steiner DP's terminals, the planned routes, fragility's
-/// guide -- is a row of that table; neither is kept, since nothing downstream needs them.
+/// guide -- is a row of that table. Neither is kept: only [`offer`] needs them again, and
+/// an offer is open in few positions.
 #[derive(Clone, Debug, PartialEq)]
 struct Derived {
     /// Held ticket ids, ascending.
@@ -387,7 +451,7 @@ struct Derived {
     plan: u128,
     /// Cities my own track reaches, one bit per city.
     network: u64,
-    /// Longest trail per seat; meaningful for opponents only.
+    /// Longest trail per seat, the observer's included.
     trails: [u16; MAX_PLAYERS],
 }
 
@@ -437,9 +501,7 @@ impl Derived {
 
         let mut trails = [0u16; MAX_PLAYERS];
         for (seat, trail) in trails.iter_mut().enumerate().take(state.n_players()) {
-            if seat != player {
-                *trail = longest_trail(board, seg_owner, seat as u8);
-            }
+            *trail = longest_trail(board, seg_owner, seat as u8);
         }
         Self {
             held,
@@ -761,6 +823,8 @@ fn encode_with(state: &State, player: usize, derived: &Derived, out: &mut [f32])
     piles(&view, state, layout, out);
     opponents(&view, state, layout, out);
     clock(&view, state, layout, out);
+    offer(&view, state, layout, out);
+    public(&view, state, layout, out);
 }
 
 fn thermometer<T: Copy + Into<u32>>(out: &mut [f32], base: usize, value: u32, buckets: &[T]) {
@@ -1079,6 +1143,95 @@ fn clock(view: &View, state: &State, l: &Layout, out: &mut [f32]) {
     out[l.clock.at(0, l.gap_to_leader)] = (f64::from(leader - mine) / SCORE_SCALE) as f32;
 }
 
+/// The tickets on offer, by slot, and what each keep would commit me to. Only for the seat
+/// that is choosing: an opponent's offer is hidden.
+///
+/// Every subset of the offer is priced, the ones too small to be legal at the opening
+/// included. A keep's tree joins its tickets and the open ones I hold; a dead ticket counts
+/// towards a keep's points and adds nothing to its tree.
+fn offer(view: &View, state: &State, l: &Layout, out: &mut [f32]) {
+    let n = usize::from(state.offer_len);
+    if n == 0 || usize::from(state.cur) != view.me {
+        return;
+    }
+    let board = state.board;
+    let seg_owner = &state.seg_owner[..board.n_segments];
+    let cost = crossing_costs(board, seg_owner, view.me as u8, state.rules.doubles_locked);
+    let dist = all_pairs(board, &cost);
+    let max_points = f64::from(*board.ticket_points.iter().max().expect("tickets exist"));
+    let need = |ticket: usize| {
+        dist[usize::from(board.ticket_a[ticket])][usize::from(board.ticket_b[ticket])]
+    };
+    // Room enough: a ticket is held or on offer, never both.
+    let mut open = [0 as CityId; 2 * MAX_TICKETS];
+    let mut n_open = 0;
+    for &t in view.derived.held() {
+        let c = view.derived.ticket_cost[usize::from(t)];
+        if c > 0 && c < UNREACHABLE {
+            open[n_open] = board.ticket_a[usize::from(t)];
+            open[n_open + 1] = board.ticket_b[usize::from(t)];
+            n_open += 2;
+        }
+    }
+    for slot in 0..n {
+        let ticket = usize::from(state.offer[slot]);
+        let c = need(ticket);
+        out[l.offer.at(slot, l.offer_present)] = 1.0;
+        out[l.offer.at(slot, l.offer_ticket) + ticket] = 1.0;
+        out[l.offer.at(slot, l.offer_points)] =
+            (f64::from(board.ticket_points[ticket]) / max_points) as f32;
+        out[l.offer.at(slot, l.offer_connected)] = if c == 0 { 1.0 } else { 0.0 };
+        if c >= UNREACHABLE {
+            out[l.offer.at(slot, l.offer_is_dead)] = 1.0;
+            continue;
+        }
+        out[l.offer.at(slot, l.offer_cost)] = (f64::from(c) / view.trains_supply) as f32;
+        thermometer(
+            out,
+            l.offer.at(slot, l.offer_cost_therm),
+            u32::from(c),
+            &COST_BUCKETS,
+        );
+    }
+    for mask in 1usize..(1 << n) {
+        let mut terminals = open;
+        let mut k = n_open;
+        let mut points = 0u32;
+        for slot in (0..n).filter(|s| mask >> s & 1 == 1) {
+            let ticket = usize::from(state.offer[slot]);
+            points += u32::from(board.ticket_points[ticket]);
+            let c = need(ticket);
+            if c > 0 && c < UNREACHABLE {
+                terminals[k] = board.ticket_a[ticket];
+                terminals[k + 1] = board.ticket_b[ticket];
+                k += 2;
+            }
+        }
+        let (tree, _) = steiner_cost_with(board, &dist, &terminals[..k]);
+        let tree = f64::from(tree.min((view.trains_supply as u32) * 2));
+        out[l.keep.at(mask - 1, l.keep_points)] = (f64::from(points) / max_points) as f32;
+        out[l.keep.at(mask - 1, l.keep_cost)] = (tree / view.trains_supply) as f32;
+        out[l.keep.at(mask - 1, l.keep_slack)] =
+            ((f64::from(state.trains[view.me]) - tree) / view.trains_supply) as f32;
+    }
+}
+
+/// What the seat to act can see that no block above holds.
+fn public(view: &View, state: &State, l: &Layout, out: &mut [f32]) {
+    let board = state.board;
+    let k = board.n_card_types;
+    let trail = view.derived.trails[view.me];
+    out[l.public.at(0, l.my_longest_chain)] = (f64::from(trail) / view.trains_supply) as f32;
+    for c in 0..k {
+        let printed = f64::from(board.cards_per_type(c as u8));
+        out[l.public.at(0, l.my_certain) + c] =
+            (f64::from(state.certain[view.me * k + c]) / printed) as f32;
+    }
+    out[l.public.at(0, l.pass_streak)] =
+        (f64::from(state.pass_streak) / state.n_players() as f64) as f32;
+    out[l.public.at(0, l.turn_unclipped)] = (f64::from(state.turn) / TURN_CLIP) as f32;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1088,11 +1241,14 @@ mod tests {
 
     #[test]
     fn every_board_has_a_spec_and_the_sizes_are_the_recorded_ones() {
-        // 3355 on USA rather than the ~2000-2800 PLAN.md §6.1 estimated: the 100x9
-        // required-colour block is the difference, and §6.2 needs it as an input for the
-        // colour-symmetry regularizer.
-        assert_eq!(spec_for("usa").size, 3355);
-        assert_eq!(spec_for("mini").size, 1169);
+        // More on USA than the ~2000-2800 PLAN.md §6.1 estimated: the 100x9 required-colour
+        // block is the difference, and §6.2 needs it as an input for the colour-symmetry
+        // regularizer.
+        assert_eq!(spec_for("usa").size, 3511);
+        assert_eq!(spec_for("mini").size, 1275);
+        // Version 2 ended where the offer starts.
+        assert_eq!(spec_for("usa").block("offer").unwrap().offset, 3355);
+        assert_eq!(spec_for("mini").block("offer").unwrap().offset, 1169);
     }
 
     #[test]
@@ -1108,12 +1264,11 @@ mod tests {
     fn double_rounding_does_not_bite_over_the_ranges_used() {
         // Checks the claim in this module's header: the cheaper direct-f32 form would
         // *also* agree today, so the reason to keep f64 is the guarantee rather than a
-        // difference anyone can currently observe. If a new feature introduces a divisor
-        // where these disagree, this test says so instead of one wrong slot out of 3355.
-        let divisors: [f64; 8] = [12.0, 45.0, 20.0, 110.0, 54.0, 100.0, 30.0, 200.0];
-        for &d in &divisors {
-            for n in -400i32..=400 {
-                let via_f64 = (f64::from(n) / d) as f32;
+        // difference anyone can currently observe. Every divisor up to the largest used (the
+        // turn's 200), over numerators up to the default turn cap.
+        for d in 1i32..=200 {
+            for n in -400i32..=1000 {
+                let via_f64 = (f64::from(n) / f64::from(d)) as f32;
                 let via_f32 = n as f32 / d as f32;
                 assert_eq!(via_f64.to_bits(), via_f32.to_bits(), "{n}/{d}");
             }

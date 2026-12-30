@@ -17,6 +17,7 @@
 use ttr_core::board::{Board, FACEUP_SLOTS};
 use ttr_core::config::{EMPTY_SLOT, PHASE_MAIN, RuleConfig};
 use ttr_core::graph::dsu_union;
+use ttr_core::obs::{encode, observation_size};
 use ttr_core::rng::{Part, Pcg32, stream};
 use ttr_core::state::{Game, State};
 
@@ -108,6 +109,13 @@ pub fn spread_hands(board: &Board, n: usize, count: u8) -> Vec<Vec<u8>> {
                 .collect()
         })
         .collect()
+}
+
+/// `state` encoded from `player`'s seat into a fresh buffer.
+pub fn observe(state: &State, player: usize) -> Vec<f32> {
+    let mut out = vec![0.0; observation_size(state)];
+    encode(state, player, &mut out);
+    out
 }
 
 /// Which parts of a position [`force`] overwrites. `None` leaves a field alone.

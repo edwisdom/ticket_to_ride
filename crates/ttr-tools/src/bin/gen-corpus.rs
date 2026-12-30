@@ -7,11 +7,14 @@
 //!
 //! `--check` re-derives every game with the live crate and compares. `--play-only` leaves
 //! out the observation digests and the recorded `OBS_VERSION`: what must still hold across
-//! an `OBS_VERSION` bump, and so what to run before re-signing for one. `--write` refuses to
-//! overwrite a file recorded under the current `CONTRACT_VERSION` and `OBS_VERSION`: the
-//! corpus is a frozen fixture, and rewriting it at the same versions would be accepting a
-//! behaviour change by regenerating the evidence. A deliberate re-sign at the same versions
-//! needs `--allow-same-version`, and a worklog entry saying why.
+//! an `OBS_VERSION` bump, and so what to run before re-signing for one. `--write` replays the
+//! recorded H3 games, so a re-sign keeps them; it plays new ones only where it finds no
+//! readable file, or one from another `CONTRACT_VERSION`, whose actions need not mean the
+//! same here.
+//! It refuses to overwrite a file recorded under the current `CONTRACT_VERSION` and
+//! `OBS_VERSION`: the corpus is a frozen fixture, and rewriting it at the same versions would
+//! be accepting a behaviour change by regenerating the evidence. A deliberate re-sign at the
+//! same versions needs `--allow-same-version`, and a worklog entry saying why.
 
 use std::process::ExitCode;
 use std::time::Instant;
@@ -35,10 +38,12 @@ fn main() -> ExitCode {
         let started = Instant::now();
         let path = corpus_path(map, n_players);
         if write {
-            if let Ok(existing) = Corpus::load(map, n_players) {
-                let now = current_header(map, n_players);
-                let same = existing.header.contract_version == now.contract_version
-                    && existing.header.obs_version == now.obs_version;
+            let now = current_header(map, n_players);
+            let recorded = Corpus::load(map, n_players)
+                .ok()
+                .filter(|corpus| corpus.header.contract_version == now.contract_version);
+            if let Some(existing) = &recorded {
+                let same = existing.header.obs_version == now.obs_version;
                 if same && !has("--allow-same-version") {
                     eprintln!(
                         "{}: recorded at the current CONTRACT_VERSION and OBS_VERSION; \
@@ -49,16 +54,21 @@ fn main() -> ExitCode {
                     continue;
                 }
             }
-            let corpus = generate(map, n_players);
+            let corpus = generate(map, n_players, recorded.as_ref());
             let bytes = corpus.to_bytes();
             std::fs::create_dir_all(corpus_dir()).expect("creating tests/golden/corpus");
             std::fs::write(&path, &bytes).expect("writing the corpus");
             let steps: u64 = corpus.random.iter().map(|g| u64::from(g.steps)).sum();
             println!(
-                "{map} {n_players}P: wrote {} random + {} heuristic games ({steps} random steps), \
-                 {} bytes, {:.1}s",
+                "{map} {n_players}P: wrote {} random + {} {} heuristic games ({steps} random \
+                 steps), {} bytes, {:.1}s",
                 corpus.random.len(),
                 corpus.heuristic.len(),
+                if recorded.is_some() {
+                    "replayed"
+                } else {
+                    "new"
+                },
                 bytes.len(),
                 started.elapsed().as_secs_f64()
             );
