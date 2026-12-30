@@ -255,5 +255,7 @@ output: `gen-corpus` checks it and refuses to rewrite it except at a `CONTRACT_V
   known traps in work not yet written. Read before touching build config or the engine.
 - **[docs/reproducibility.md](docs/reproducibility.md)** — the three reproducibility levels,
   what each actually promises, and the seeding discipline behind them.
-
-`docs/lab_notebook.md` arrives with Phase 6.
+- **[docs/NEXT_STEPS.md](docs/NEXT_STEPS.md)** — what to try next and why; a proposal under
+  discussion.
+- **[docs/lab_notebook.md](docs/lab_notebook.md)** — raw material for an eventual write-up:
+  decisions and why, what we saw, what went wrong, the tradeoffs.
