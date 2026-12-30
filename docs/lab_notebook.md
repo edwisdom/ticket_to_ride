@@ -179,7 +179,7 @@ run kept them. Judged by its ten-minute version, the idea would have been droppe
   drawing three tickets would turn up one within 6 trains 82% of the time for Edwin and 76%
   for H6. For October's agent it's 59%. For the agent that sees the offer it was 72% halfway
   through training and 56% at the end: as its rush improved, tickets fitted it less.
-- **Measured against H6, Edwin and the night's agent look alike.** Edwin won 8 of 9, by 41 points
+- **Measured against H6, Edwin and the night's agent look alike.** Edwin won 8 of 9, by 42 points
   on average; the agent wins 88%, by 34. They get there differently: Edwin finishes 2.8 tickets
   a game to its 1.2, and it scores more from routes and ends games sooner.
 - Nobody has played a learned agent yet.
@@ -315,8 +315,9 @@ October's curve: 356 at the start, 1518 at 10M decisions, 1654 at 20M, 1739 at 3
 `.claude/worktrees/eager-driscoll-1a583f/runs/backup-october`. Everything from December 29 and 30
 is in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`,
 `20261230-001513-offer-visible-nogit` and `20261230-013142-selfplay-night-nogit`, whose `checks/`
-holds the night's final agent. Cleaning up that worktree would delete them. The 123–4 win over
-the old H3 isn't in either database, only in the worklog.
+holds the night's final agent (also at `champions/self-play-night.pt`, the name it has in the
+game). Games people play against it go in `play.db` there. Cleaning up that worktree would delete
+them all. The 123–4 win over the old H3 isn't in any of these databases, only in the worklog.
 
 ## Related work
 

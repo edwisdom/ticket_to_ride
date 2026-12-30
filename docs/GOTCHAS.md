@@ -440,6 +440,13 @@ block -- a person after one rated game, each human game being its own block -- g
 `lo == elo == hi`, which reads as certainty. The web ratings report no interval below two
 blocks (`MIN_INTERVAL_BLOCKS`).
 
+### Copying `play.db` on its own can lose the latest games
+
+The play store is in WAL mode, and a server that was killed leaves its last writes in
+`play.db-wal`. A plain copy of `play.db` opened without complaint, and a finished game in it read
+as still active, 50 moves short. Copy it with SQLite's own backup (`Connection.backup` in Python,
+`.backup` in the shell).
+
 ### Starlette's test client and its HTTP library
 
 Starlette 1.3 deprecates `httpx` for `starlette.testclient` in favour of `httpx2`, and

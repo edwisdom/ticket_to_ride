@@ -24,7 +24,7 @@ Our bots can no longer tell us how good it is. So I would do this, in order:
 | Points from tickets | +34 | −23 | +7 |
 | Tickets finished | 2.8 | 0.01 | 1.2 |
 | Wins | 8 of 9 | 71% | 88% |
-| Points ahead at the end | 41 | 17 | 34 |
+| Points ahead at the end | 42 | 17 | 34 |
 
 Against H6, you and the agent look about level. Nine games can't say more than that.
 
@@ -65,9 +65,15 @@ Our best scripted bot now beats it in about one game in eight, and October's age
 near-copies of it come close. A person is the test that would teach us most: if you beat it, how
 you do it tells us what to work on.
 
-It needs the branch that shows the network its ticket offers, which is finished but not merged. I
-rehearsed the merge on a copy: one conflict, in the worklog, where both entries stay. Two full games
-then ran through the real game server.
+It's ready. The branch that shows the network its ticket offers is merged here, and the agent is in
+the game's lobby as "PPO (self-play-night)". To start the game again later, from this worktree:
+
+```bash
+uv run ttr serve --agents ppo:runs/champions/self-play-night.pt,h6,h5,h3
+```
+
+Leave "Rated" ticked, so your seat is drawn at random. Every game is recorded in `runs/play.db`, and
+I can study them afterwards the way I did your nine against H6.
 
 **What ten games can say.** If you win eight or more, it isn't there yet. If you win two or fewer,
 it's probably better than you. In between we'd need more games.
@@ -126,6 +132,7 @@ their real tickets. Search built on it today would be cheating.
 
 ## Keep these files safe
 
-The night's agent, a copy of October's runs and a copy of your nine games against H6 are all in one
-git-ignored folder: `runs/` in the worktree `.claude/worktrees/eager-driscoll-1a583f`. Cleaning up
-that worktree would delete them. I'd move them into `runs/` in the main checkout.
+The night's agent, your games against it, a copy of October's runs and a copy of your nine games
+against H6 are all in one git-ignored folder: `runs/` in the worktree
+`.claude/worktrees/eager-driscoll-1a583f`. Cleaning up that worktree would delete them. I'd move them
+into `runs/` in the main checkout.

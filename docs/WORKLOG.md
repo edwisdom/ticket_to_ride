@@ -14,7 +14,7 @@ against the scripted bots. It never draws extra tickets. One run, not repeated.
 
 ### Setup
 
-Every run here uses the trial build with the offer visible (3,499 floats; the entry below),
+Every run here uses the trial build with the offer visible ("The ticket offer made visible", below),
 October's settings and seed, and the current network in both seats: `opponents=league
 league_self=1 league_past=0 patience=0`. The entropy coefficient fades geometrically, equal
 ratios in equal steps. **That fade is not in the main code**, which fades it by cosine; it is
@@ -146,6 +146,15 @@ panel, yes (2143). At least 0.55 against every ancestor, yes (0.956 at worst). A
 game against the panel, yes (1.07 to 1.20), but the same line asks for ticket draws in some games,
 and it made none in 2,048 games against H6.
 
+### Merged, and ready to play
+
+`OBS_VERSION` 3 (the entry below) is merged into this branch. The code is that branch's, unchanged,
+and the only conflict was this file. Version 3 begins with the trial build's 3,499 floats, so the
+agent plays on it as it did there. The fast Rust and Python tests pass. Two full games and their
+reviews ran through the game server, and a few moves by hand in the page. It is in the lobby as
+"PPO (self-play-night)", from `runs/champions/self-play-night.pt`, a copy of `checks/final.pt`.
+Edwin's games against it go in `runs/play.db`.
+
 ### Not done
 
 One run, not repeated, so nothing here separates the method from luck. Nobody has played it. It
@@ -161,9 +170,8 @@ agents it was measured against during training.
 
 Version 2 wrote a ticket's details only once the ticket was held, so learned agents chose which
 tickets to keep without seeing them. Version 3 shows the offer. A trial build measured what that
-is worth first (the 2026-12-30 entry on branch `claude/ticket-to-ride-bot-30a53f`): agents
-choose their tickets well and rush exactly as before. So this is no cure for the rush, but both
-candidate next steps need it.
+is worth first (the entry below): agents choose their tickets well and rush exactly as before. So
+this is no cure for the rush, but both candidate next steps need it.
 
 Version 2's features are unchanged. Three blocks follow them, for 3,511 floats on USA and 1,275
 on mini:
@@ -276,9 +284,10 @@ visible chooses its tickets well, rushes exactly as before, and is no stronger.
 
 October's stage 1 again (`config.json` of `20261019-215719-scripted-bf04e4f171`, seed 0),
 capped at 120M steps: 28 minutes, ~77k steps/s. `runs/20261230-001513-offer-visible-nogit`,
-trained from a scratch copy of `0bf9de91fb` plus the `workdir.patch` beside it. **None of it
-is in the main code yet.** The patch makes `OBS_VERSION` 3 on USA 2P: 3,499 floats, the first
-3,355 byte-identical to version 2, then two blocks filled only for the seat that is choosing:
+trained from a scratch copy of `0bf9de91fb` plus the `workdir.patch` beside it. **None of it was
+in the main code then;** the entry above landed it. The patch makes `OBS_VERSION` 3 on USA 2P:
+3,499 floats, the first 3,355 byte-identical to version 2, then two blocks filled only for the
+seat that is choosing:
 
 - `offer`, three slots: present, which ticket, points, connected, dead, trains still needed.
 - `keep`, the seven keep actions: total points, the cheapest tree over those tickets and the
@@ -380,11 +389,11 @@ Edwin's own tickets were all finished each time, and all five of these were comp
 
 ### Not done
 
-The encoder change is not landed: it still needs the agent's own longest route, the naive
-reference, the layout digest, the golden corpus re-signed, and a test that positions a player
-can tell apart give different observations. No exploitability probe of the new agent. One seed
-per arm. What to try next is in [NEXT_STEPS.md](NEXT_STEPS.md); PLAN.md §14.3 is unchanged
-until it is agreed. The check scripts and their output are in the run's `checks/`.
+The encoder change is not landed (it has been since: the entry above). It still needs the agent's
+own longest route, the naive reference, the layout digest, the golden corpus re-signed, and a test
+that positions a player can tell apart give different observations. No exploitability probe of the
+new agent. One seed per arm. What to try next is in [NEXT_STEPS.md](NEXT_STEPS.md); PLAN.md §14.3 is
+unchanged until it is agreed. The check scripts and their output are in the run's `checks/`.
 
 ---
 
