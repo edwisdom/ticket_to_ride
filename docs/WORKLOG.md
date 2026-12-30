@@ -5,6 +5,130 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-30 — The ticket offer made visible: better choices, the same rush
+
+The December 29 review found that the encoder never writes the tickets on offer into the
+observation (`obs.rs` fills a ticket's details only once it is held), so every learned agent
+had been keeping tickets blind ([lab_notebook.md](lab_notebook.md), "The offer nobody
+showed"). The guess was that this explained the rush. It doesn't: the same run with the offer
+visible chooses its tickets well, rushes exactly as before, and is no stronger.
+
+### The run
+
+October's stage 1 again (`config.json` of `20261019-215719-scripted-bf04e4f171`, seed 0),
+capped at 120M steps: 28 minutes, ~77k steps/s. `runs/20261230-001513-offer-visible-nogit`,
+trained from a scratch copy of `0bf9de91fb` plus the `workdir.patch` beside it. **None of it
+is in the main code yet.** The patch makes `OBS_VERSION` 3 on USA 2P: 3,499 floats, the first
+3,355 byte-identical to version 2, then two blocks filled only for the seat that is choosing:
+
+- `offer`, three slots: present, which ticket, points, connected, dead, trains still needed.
+- `keep`, the seven keep actions: total points, the cheapest tree over those tickets and the
+  open ones already held, and the trains that would be left.
+
+**The control is October's own run.** The unchanged code, on October's config and seed,
+reproduces its first 1.5M steps: 1,810 of 1,882 logged numbers are identical and the other 72,
+all entropies, agree to within two parts in a million.
+
+| steps | rating, offer hidden | rating, offer visible | vs H6 | completed a game | ticket points |
+| --- | --- | --- | --- | --- | --- |
+| 10M | 1518 [1495, 1537] | 1243 [1214, 1268] | 0.045 / 0.002 | 0.10 / 0.12 | −21.5 / −20.7 |
+| 20M | 1654 [1634, 1674] | 1712 [1692, 1733] | 0.176 / 0.197 | 0.05 / 0.13 | −22.5 / −17.2 |
+| 30M | 1739 [1719, 1761] | 1849 [1827, 1872] | 0.234 / 0.410 | 0.03 / 0.12 | −22.5 / −17.1 |
+| 50M | 1912 [1887, 1938] | 1906 [1884, 1930] | 0.494 / 0.471 | 0.01 / 0.11 | −23.0 / −17.3 |
+| 70M | 1940 [1916, 1966] | 1923 [1898, 1948] | 0.527 / 0.527 | 0.02 / 0.09 | −22.9 / −17.6 |
+| 90M | 1953 [1927, 1981] | 1973 [1947, 2000] | 0.580 / 0.584 | 0.03 / 0.05 | −22.5 / −18.2 |
+| 100M | 1979 [1953, 2004] | 1988 [1963, 2017] | 0.607 / 0.613 | 0.03 / 0.05 | −22.4 / −18.4 |
+| 110M | 1999 [1972, 2029] | 1993 [1965, 2019] | 0.652 / 0.596 | 0.02 / 0.04 | −22.6 / −18.4 |
+| 120M | 2019 [1992, 2048] | 1994 [1967, 2023] | 0.660 / 0.629 | 0.02 / 0.03 | −22.8 / −18.7 |
+
+(Pairs read hidden / visible. Ratings are the training evaluations, 256 paired blocks.
+Completions and ticket points are the training games within 1M steps.) From 35M steps on the
+two differ by −3 on average over 18 evaluations. Every evaluation of both runs is in
+[data/2026-12-30-offer-visible.csv](data/2026-12-30-offer-visible.csv).
+
+On fresh decks, 1024 paired blocks per opponent, with the choice of tickets sometimes
+overridden and every other move left to the network:
+
+| agent | tickets chosen by | rating | vs H6 | ticket points | completed |
+| --- | --- | --- | --- | --- | --- |
+| hidden, 135M | itself | 2030 [2015, 2047] | 0.666 | −23.0 | 0.01 |
+| hidden, 183M (its best) | itself | 2046 [2030, 2061] | 0.713 | −22.9 | 0.01 |
+| | at random, as many | 2043 [2027, 2059] | 0.705 | −22.7 | 0.01 |
+| visible, 120M | itself | 2006 [1991, 2023] | 0.627 | −18.7 | 0.03 |
+| | at random, as many | 1970 [1956, 1985] | 0.575 | −22.9 | 0.02 |
+| | the two cheapest | 2005 [1989, 2020] | 0.624 | −18.6 | 0.02 |
+
+Head to head, visible at 120M scores 0.480 [0.459, 0.501] against hidden at 135M. Its opening
+pair is worth 19.2 points (two cheapest 19.0, random 23.3) and it drops the dearest of the
+three 91% of the time. So it learned to lose less, which is worth 36 Elo to it, and the rest of
+its play is that much weaker than October's. One run of each cannot say whether that is luck.
+
+### Why there are still no tickets
+
+**Drawing dies in the first 40 seconds, in both runs.** The policy's probability of a ticket
+draw on a main-turn decision
+([data/2026-12-30-ticket-draws.csv](data/2026-12-30-ticket-draws.csv)):
+
+| steps | 0.07M | 1M | 2M | 3M | 5M | most, after 5M |
+| --- | --- | --- | --- | --- | --- | --- |
+| hidden | 1 in 12 | 1 in 394 | 1 in 17,000 | 1 in 74,000 | 1 in 780,000 | 1 in 41,000 |
+| visible | 1 in 12 | 1 in 500 | 1 in 24,000 | 1 in 62,000 | 1 in 1,160,000 | 1 in 157,000 |
+
+Advantages are normalized and the entropy coefficient is 0.01, so by the entropy-regularized
+fixed point (`pi ∝ exp(A / 0.01)`) an action a tenth of a standard deviation worse than the
+mean is held near `exp(-10)`, 1 in 22,000. Draws are bad for a near-random player and are gone
+before the player improves. October's forced draws did not train the draw itself as the
+learner's choice, so they had no direct way to bring it back.
+
+Four 3M-step trials bear this out: self-play from scratch (`opponents=league league_self=1
+league_past=0`, no code needed, ~103k steps/s), everything else as above.
+
+| entropy coefficient | 0.01 | 0.05 | 0.1 | 0.2 |
+| --- | --- | --- | --- | --- |
+| a ticket draw, per main turn at 3M steps | 1 in 1,790,000 | 1 in 33,000 | 1 in 3,500 | 1 in 170 |
+| ticket draws a game | 0.000 | 0.001 | 0.016 | 0.389 |
+| tickets completed a game | 0.13 | 0.16 | 0.14 | 0.16 |
+| points per train | 1.37 | 1.24 | 1.20 | 1.16 |
+
+So 0.2 keeps the move alive at the price of sloppier play, and would have to be annealed.
+Three million steps are too few to say whether completions follow.
+
+**The network it builds stops suiting tickets.** Of the tickets a player can't see, how many
+would its own track nearly reach? Measured with 8 to 15 trains left (Edwin and H6: the first
+turn with 15 or fewer), pricing every ticket as the encoder does (agrees with it on 1,382 of
+1,382 offered tickets):
+
+| player | need 6 trains or fewer | at least one of three does | nearest of three needs | already joined on its last turn |
+| --- | --- | --- | --- | --- |
+| Edwin, 9 games against H6 | 43% | 82% | 4.4 trains | 2.6 of 27 |
+| H6 | 38% | 76% | 4.5 | 2.0 of 26 |
+| hidden, 183M | 26% | 59% | 6.1 | 0.1 of 28 |
+| visible, 58M | 34% | 72% | 5.3 | 0.8 of 28 |
+| visible, 120M | 24% | 56% | 6.3 | 0.1 of 28 |
+
+A draw on the last turn, only to cash in tickets already joined, would lose the visible agent
+7.7 points on average. The value is in drawing earlier and then building, as Edwin does:
+
+| turn | trains left | kept | passed over |
+| --- | --- | --- | --- |
+| 50 | 17 | Nashville–Portland, 17 points, 3 trains | 4 points for 4 trains; 16 for 4 |
+| 52 | 19 | Duluth–El Paso, 10 points, 3 trains | 17 for 9; 9 for 7 |
+| 54 | 14 | Los Angeles–Miami, 20 points, 6 trains | 8 for 8; 9 for 6 |
+| 62 | 8 | Phoenix–Portland, 11 points, 5 trains | 20 for 10; 13 for 9 |
+| 64 | 7 | Atlanta–San Francisco, 17 points, 3 trains | 10 for 8; 9 for 9 |
+
+Edwin's own tickets were all finished each time, and all five of these were completed.
+
+### Not done
+
+The encoder change is not landed: it still needs the agent's own longest route, the naive
+reference, the layout digest, the golden corpus re-signed, and a test that positions a player
+can tell apart give different observations. No exploitability probe of the new agent. One seed
+per arm. What to try next is in [NEXT_STEPS.md](NEXT_STEPS.md); PLAN.md §14.3 is unchanged
+until it is agreed. The check scripts and their output are in the run's `checks/`.
+
+---
+
 ## 2026-10-19 — Phase 6.0: PPO passes H6 by rushing, and the infrastructure Phase 6 keeps
 
 PPO on USA 2P passes H6 in 11 minutes and plateaus 150 Elo above it, **by rushing**: long
