@@ -16,7 +16,7 @@ So I would do this, in order:
 2. Rerun October's first experiment with only that changed. It takes about 25 minutes and
    tells us whether I'm right.
 3. Train from scratch by self-play, overnight instead of for half an hour.
-4. Have you play the result. You are the strongest opponent this project has.
+4. Have you play the result. You are probably the strongest opponent this project has.
 5. Add search at decision time, once the network alone stops improving.
 
 I would put Phase 6.1, the style league, on hold. The case for it rests on agents that
@@ -87,7 +87,7 @@ own longest route (it sees only its opponent's). Then add the missing test: at e
 decision, if two positions differ in something the player can see, the network's input must
 differ too.
 
-I tried the ticket part in a scratch copy. It's about 100 lines, the existing features stay
+I tried the ticket part in a scratch copy. It's about 130 lines, the existing features stay
 byte-identical, and the opponent never sees the offer.
 
 **The catch:** this is a new observation version, so October's checkpoints stop loading. If
@@ -131,7 +131,8 @@ often it wins.
 Every rating we have comes from bots, and October showed how far that can mislead: the agent
 rated 2020 lost 81% of its games to an agent trained for ten minutes to beat it. You don't
 have to wait for step 3. Playing October's agent now would tell us how good the rush is
-against a person.
+against a person: `uv run ttr serve --agents h6,ppo:<checkpoint>`. I checked that it starts.
+It's best done before step 1 lands, because of the catch above.
 
 ### 5. Search at decision time
 

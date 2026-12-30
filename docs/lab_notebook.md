@@ -65,8 +65,8 @@ for learned ones, which can win by exploiting the ladder's habits.
 luck of the draw and first-player advantage from comparisons.
 
 **A web client instead of a terminal one** (Oct 17). Edwin wanted to play and watch. *How it
-turned out:* a person playing found weaknesses that bot-against-bot games hadn't shown. He
-beat H3 by 123–4, which led to a stronger H3 (+36).
+turned out:* a person playing found weaknesses that bot-against-bot games hadn't shown.
+Edwin beat H3 by 123–4, which led to a stronger H3 (+36).
 
 **Improve H3 in place** (Oct 18). No frozen copy of the old one was kept. *Cost:* every
 earlier rating is on an older scale.
@@ -76,8 +76,8 @@ identical games (12,800 of them, for half a cent), then set aside. *Still open:*
 bigger machine is worth paying for.
 
 **Start learning against scripted bots, then self-play from there** (Oct 19). It was the
-quickest route to a competent agent. *How it turned out:* quick, but every later agent
-inherited the first one's rush. Self-play from scratch has not been tried.
+quickest route to a competent agent. *How it turned out:* quick, but every self-play and
+league agent inherited the first one's rush. Self-play from scratch has not been tried.
 
 **Put the style league (Phase 6.1) on hold** (Dec 29). *Proposed, not decided.* See
 [NEXT_STEPS.md](NEXT_STEPS.md).
@@ -124,11 +124,11 @@ inherited the first one's rush. Self-play from scratch has not been tried.
 
 - **Edwin beat H6 in 8 of 9 recorded games** (128 points to 87 on average). Nine games are
   consistent with a true win rate anywhere from 52% to 99.7%.
-- **He scores like the rusher on routes and also finishes his tickets:** 86 route points to
-  the agent's 89, and +34 ticket points to its −23.
-- **He draws tickets late and keeps what fits.** Five draws in the nine games, all from turn
-  50 on, in games of about 72 turns. He kept one each time and completed all five.
-- He hasn't played a learned agent yet.
+- **Edwin scores like the rusher on routes and finishes tickets too:** 86 route points to the
+  agent's 89, and +34 ticket points to its −23.
+- **Edwin draws tickets late and keeps what fits.** Five draws in the nine games, all from
+  turn 50 on, in games of about 72 turns. One ticket kept each time, all five completed.
+- Nobody has played a learned agent yet.
 
 ## The offer nobody showed (found Dec 29)
 
@@ -172,11 +172,12 @@ and checked in a scratch copy, but no agent has been trained with it.
 
 ## Other things that went wrong
 
-- **The plan feature was cut short** in 43–44% of positions with an open ticket, because a
+- **The plan feature was cut short** for 43–44% of open tickets in H3 games, because a
   route search could step back and forth over track the player already owned. Found on Oct 16
   by comparing with a slow, simple version. Play had looked fine.
-- **Tests that couldn't fail.** Two tests passed with the code they guarded deleted. Since
-  then we break the code on purpose to see which test notices.
+- **Tests that couldn't fail.** Two old tests could never fail for the reason they were
+  written; one passed with the code it guarded deleted. Since then we break the code on
+  purpose to see which test notices.
 - **A crash that read as a pass.** `cargo test` crashed after printing a page of passing
   tests, and nobody scrolled down for a whole phase.
 - **Illegal moves from a library.** PyTorch's sampling on Apple GPUs sometimes picked moves
@@ -214,7 +215,8 @@ October's curve: 356 at the start, 1518 at 10M decisions, 1654 at 20M, 1739 at 3
 **These files are not in git and exist in one place each.** The runs are in
 `.claude/worktrees/game-ui-heuristic-testing-faef81/runs` and Edwin's games against H6 in
 `.claude/worktrees/rtk-removal-f18a26/runs/play.db`. The 123–4 win over the old H3 isn't in
-either database, only in the worklog.
+either database, only in the worklog. The December 29 scripts, their output and the trial
+fix are in `.claude/worktrees/eager-driscoll-1a583f/runs/2026-12-29-fresh-look`.
 
 ## Related work
 
