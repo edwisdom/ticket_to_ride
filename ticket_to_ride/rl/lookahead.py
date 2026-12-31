@@ -5,20 +5,22 @@ either side is down to 30 trains, and from then on:
 
 1. It tries every legal move, each route with one payment, the network's favourite. A try
    deals again what the mover cannot see (`State.resample_from_infoset`), makes the move, and
-   lets the network play both seats greedily to the end. Every move is tried on the same
+   lets the network play both seats greedily to the end. The other side's tickets are drawn
+   from a guess at them, from how it has played (`guess.py`). Every move is tried on the same
    redeals, so moves are compared on the same luck.
 2. Every move gets 12 redeals. The best five, and the network's own, get 100 fresh ones.
 3. It leaves the network's move only for one that wins at least 5 games in 100 more, and by
    more than 2.5 standard errors.
 
-The rule and its numbers are those of the trial that scored 0.66 against the same network
-without it (docs/WORKLOG.md, 2026-12-30).
+With the tickets dealt evenly it scored 0.66 against the same network that does not look ahead,
+and gained nothing against H6. With the guess it scores 0.72 against itself dealt evenly, and 0.94
+against H6, up from 0.87 (docs/WORKLOG.md, 2026-12-30 and 2026-12-31).
 
-**A decision depends on what its seat can see, the game's id, the seat and the turn, and on
-nothing else.** The redeals come from a stream named by those, never from one that runs on
-from the last decision, so the same question always gets the same answer. The web server
-needs that: it rebuilds and reviews a game by asking for every past decision again
-(PLAN.md §14.2).
+**A decision depends on what its seat has seen, the game's id, the seat and the turn, and on
+nothing else.** The redeals come from a stream named by those, and the guess from another,
+never from one that runs on from the last decision, so the same question always gets the same
+answer. The web server needs that: it rebuilds and reviews a game by asking for every past
+decision again (PLAN.md §14.2).
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import ttr_rust
 
 from ticket_to_ride.rl import agent
 from ticket_to_ride.rl.agent import Candidate, Explanation, GreedyPolicy, LearnedAgent
+from ticket_to_ride.rl.guess import Guess, Settings
 
 #: Late positions in the behaviour probe, one from each game from `agent.PROBE_SEED_ROOT` on.
 #: Fixed, like that probe: changing it makes every look-ahead agent a new player.
@@ -58,6 +61,8 @@ class Rule:
     min_errors: float = 2.5
     #: What a point of final margin adds to a move's win rate when moves are ranked.
     margin_weight: float = 0.001
+    #: The numbers of its guess at the other side's tickets.
+    guess: Settings = field(default_factory=Settings)
 
 
 RULE = Rule()
@@ -90,6 +95,7 @@ class LookAheadAgent(LearnedAgent):
         self.rule = rule or RULE
         self.policy = GreedyPolicy(self.net)
         self.game = ttr_rust.Game(self.contract.map_name, self.contract.n_players)
+        self.guess = Guess(self.net, self.contract.map_name, self.rule.guess)
         #: Per action, the route it claims; `None` for any other move.
         self.route = [
             self.game.decode_action(action).segment
@@ -148,14 +154,15 @@ class LookAheadAgent(LearnedAgent):
         if len(moves) == 1:
             return Look(own, own)
 
-        rng = _stream(state, game_id)
+        odds = self._odds(state, game_id)
+        rng = _stream(state, game_id, "look-ahead")
         if len(moves) > self.rule.finalists + 1:
-            worth = self._worth(*self._play_out(state, moves, self.rule.screen, rng))
+            worth = self._worth(*self._play_out(state, moves, self.rule.screen, rng, odds))
             best = np.argsort(-worth, kind="stable")[: self.rule.finalists]
             moves = [moves[i] for i in best]
             if own not in moves:
                 moves.append(own)
-        win, margin = self._play_out(state, moves, self.rule.deals, rng)
+        win, margin = self._play_out(state, moves, self.rule.deals, rng, odds)
         best = int(self._worth(win, margin).argmax())
         clear = self._is_clear(win[best] - win[moves.index(own)])
         return Look(moves[best] if clear else own, own, moves, win, margin)
@@ -170,12 +177,23 @@ class LookAheadAgent(LearnedAgent):
                 best[key] = action
         return list(best.values())
 
+    def _odds(self, state: ttr_rust.State, game_id: int) -> ttr_rust.Odds | None:
+        """How likely each hand of tickets is to be the other side's; `None` to deal evenly."""
+        record = self.game.record(state, state.current_player())
+        guessed = self.guess(record, _stream(state, game_id, "ticket-guess"))
+        return None if guessed is None else ttr_rust.Odds(*guessed)
+
     def _play_out(
-        self, state: ttr_rust.State, moves: list[int], n: int, rng: ttr_rust.Rng
+        self,
+        state: ttr_rust.State,
+        moves: list[int],
+        n: int,
+        rng: ttr_rust.Rng,
+        odds: ttr_rust.Odds | None,
     ) -> tuple[np.ndarray, np.ndarray]:
         """`(win, margin)` of every move on the same `n` redeals, a row per move."""
         seat = state.current_player()
-        deals = [state.resample_from_infoset(seat, rng) for _ in range(n)]
+        deals = [state.resample_from_infoset(seat, rng, odds) for _ in range(n)]
         env = ttr_rust.VecEnv.from_states(self.game, deals * len(moves))
         env.step(np.repeat(moves, n).tolist())
         obs = np.zeros((env.n_envs, env.obs_size), dtype=np.float32)
@@ -207,20 +225,21 @@ class LookAheadAgent(LearnedAgent):
         return bool(mean >= self.rule.min_gain and mean > self.rule.min_errors * error)
 
 
-def _stream(state: ttr_rust.State, game_id: int) -> ttr_rust.Rng:
-    """The redeals' stream for one decision: a seat decides once per turn and phase."""
+def _stream(state: ttr_rust.State, game_id: int, purpose: str) -> ttr_rust.Rng:
+    """A stream for one decision: a seat decides once per turn and phase."""
     seat = state.current_player()
-    return ttr_rust.Rng.stream(game_id, "look-ahead", seat, state.turn, state.phase)
+    return ttr_rust.Rng.stream(game_id, purpose, seat, state.turn, state.phase)
 
 
 def fingerprint(path: str | Path) -> tuple[str, str, str]:
     """`agent.fingerprint` of a checkpoint that looks ahead: `(params_hash, behaviour_hash,
     map)`.
 
-    The rule's numbers join the weights. The first decision it looks at in each of a few games
-    against itself joins the probe games: the move, and the first redeal behind it. A changed
+    The rule's numbers and the weights of the guess join the network's. The first decision it
+    looks at in each of a few games against itself joins the probe games: the move, the first
+    redeal behind it, and the hand that the small network of its guess thinks likeliest. A changed
     sampler plays differently in the long run, and could still leave every one of so few moves
-    standing.
+    standing. In such games the small network counts for nothing, against others for everything.
     """
     params, behaviour, map_name = agent.fingerprint(path)
     bot = LookAheadAgent(path)
@@ -233,13 +252,20 @@ def fingerprint(path: str | Path) -> tuple[str, str, str]:
             states.append(state)
             seeds.append(seed)
     redeals = [
-        state.resample_from_infoset(state.current_player(), _stream(state, seed)).position_hash()
+        state.resample_from_infoset(
+            state.current_player(), _stream(state, seed, "look-ahead"), bot._odds(state, seed)
+        ).position_hash()
         for state, seed in zip(states, seeds, strict=True)
     ]
+    likeliest = []
+    for state in states:
+        hands, p = bot.guess.anyone.guess(bot.game.record(state, state.current_player()))
+        likeliest.append((int(hands[p.argmax()]), round(float(p.max()), 2)))
     moves = bot.act_positions(states, seeds)
+    weights = [w.tolist() for w in bot.guess.anyone.state_dict().values()]
     return (
-        _digest([params, asdict(bot.rule)], 16),
-        _digest([behaviour, redeals, moves], 8),
+        _digest([params, asdict(bot.rule), weights], 16),
+        _digest([behaviour, redeals, likeliest, moves], 8),
         map_name,
     )
 

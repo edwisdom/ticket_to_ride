@@ -15,16 +15,17 @@ import pytest
 import ttr_rust
 
 pytestmark = pytest.mark.torch
-pytest.importorskip("torch")
+torch = pytest.importorskip("torch")
 
 from ticket_to_ride.agents.registry import parse_spec  # noqa: E402 -- after the torch skip
 from ticket_to_ride.eval.lockstep import play_lineup  # noqa: E402
-from ticket_to_ride.rl import lookahead  # noqa: E402
+from ticket_to_ride.rl import lookahead, ticket_net  # noqa: E402
 from ticket_to_ride.rl.agent import LearnedAgent  # noqa: E402
+from ticket_to_ride.rl.guess import Settings  # noqa: E402
 from ticket_to_ride.rl.lookahead import LookAheadAgent, Rule  # noqa: E402
 from ticket_to_ride.ui.web import glossary  # noqa: E402
 
-QUICK = Rule(trains=12, screen=2, deals=6)
+QUICK = Rule(trains=12, screen=2, deals=6, guess=Settings(histories=4))
 
 
 def _positions(bot: LookAheadAgent, seed: int) -> list[ttr_rust.State]:
@@ -38,10 +39,12 @@ def _positions(bot: LookAheadAgent, seed: int) -> list[ttr_rust.State]:
     return out
 
 
-def test_a_decision_does_not_change_when_only_hidden_things_do(tiny_checkpoint: Path) -> None:
+def test_a_decision_does_not_change_when_only_hidden_things_do(
+    tiny_checkpoint: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The other side's cards and tickets and the deck, dealt again: the same move for the same
     seed, and every playout behind it ends the same. (`resample.rs` tests that a redeal keeps
-    nothing real, the next reshuffle's order included.)"""
+    nothing real, the next reshuffle's order included; `record.rs`, that a record does not.)"""
     bot = LookAheadAgent(tiny_checkpoint, QUICK)
     rng = ttr_rust.Rng.stream(0, "hidden")
     looked, changed = 0, Counter[str]()
@@ -49,7 +52,10 @@ def test_a_decision_does_not_change_when_only_hidden_things_do(tiny_checkpoint: 
         for state in _positions(bot, seed)[::4]:
             me = state.current_player()
             other = state.resample_from_infoset(me, rng)
-            real, dealt = bot.look(state, seed), bot.look(other, seed)
+            real, record = bot.look(state, seed), bot.game.record(state, me)
+            with monkeypatch.context() as patch:  # A redeal has no moves behind it to record.
+                patch.setattr(ttr_rust.Game, "record", lambda *_, record=record: record)
+                dealt = bot.look(other, seed)
             assert (real.chosen, real.own, real.moves) == (dealt.chosen, dealt.own, dealt.moves)
             assert np.array_equal(real.win, dealt.win)
             assert np.array_equal(real.margin, dealt.margin)
@@ -116,7 +122,7 @@ def test_it_leaves_the_networks_move_only_for_a_clear_gain(
     rounds = []
 
     def play_out(
-        state: ttr_rust.State, moves: list[int], n: int, rng: ttr_rust.Rng
+        state: ttr_rust.State, moves: list[int], n: int, rng: ttr_rust.Rng, odds: None
     ) -> tuple[np.ndarray, np.ndarray]:
         rounds.append((len(moves), n))
         # Screening ranks the network's own move last; the final round has the wins above.
@@ -150,7 +156,7 @@ def test_a_playout_is_the_plain_agents_own_game_from_there(tiny_checkpoint: Path
     seats, results = set(), set()
     for state in _positions(bot, 6)[::20]:
         me, moves = state.current_player(), state.legal_actions()[:3]
-        win, margin = bot._play_out(state, moves, 2, ttr_rust.Rng.stream(6, "playouts"))
+        win, margin = bot._play_out(state, moves, 2, ttr_rust.Rng.stream(6, "playouts"), None)
         rng = ttr_rust.Rng.stream(6, "playouts")
         deals = [state.resample_from_infoset(me, rng) for _ in range(2)]
         for row, move in enumerate(moves):
@@ -228,7 +234,7 @@ def quick(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.mark.usefixtures("quick")
 def test_it_is_a_player_of_its_own_beside_the_same_checkpoint(
-    tiny_checkpoint: Path, monkeypatch: pytest.MonkeyPatch
+    tiny_checkpoint: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     look, plain = parse_spec(f"look:{tiny_checkpoint}"), parse_spec(f"ppo:{tiny_checkpoint}")
     assert (look.name, plain.name) == ("PPO + look-ahead (tiny)", "PPO (tiny)")
@@ -242,13 +248,27 @@ def test_it_is_a_player_of_its_own_beside_the_same_checkpoint(
     assert again == (mine.params_hash, mine.behaviour_hash, "mini")
     monkeypatch.setattr(lookahead, "RULE", Rule(trains=6, screen=1, deals=5))
     assert lookahead.fingerprint(tiny_checkpoint)[0] != mine.params_hash
+    # And so is its guess, which decides what it plays on from: its numbers and its weights.
+    monkeypatch.setattr(
+        lookahead, "RULE", Rule(trains=6, screen=1, deals=4, guess=Settings(even=0.5))
+    )
+    params, behaviour, _ = lookahead.fingerprint(tiny_checkpoint)
+    assert params != mine.params_hash and behaviour != mine.behaviour_hash
+    monkeypatch.setattr(lookahead, "RULE", Rule(trains=6, screen=1, deals=4))
+    assert lookahead.fingerprint(tiny_checkpoint) == again
+    monkeypatch.setattr(ticket_net, "load", ticket_net.TicketNet)
+    params, behaviour, _ = lookahead.fingerprint(tiny_checkpoint)
+    assert params != mine.params_hash and behaviour != mine.behaviour_hash
 
 
+@pytest.mark.parametrize("other", ["ppo", "h3"])
 @pytest.mark.usefixtures("quick")
-def test_a_match_plays_the_moves_the_servers_bot_would(tiny_checkpoint: Path) -> None:
+def test_a_match_plays_the_moves_the_servers_bot_would(tiny_checkpoint: Path, other: str) -> None:
     """One decision function, so a rating earned in matches is the rating of the bot people
-    meet: each game replayed one decision at a time ends in the same position."""
-    look, plain = parse_spec(f"look:{tiny_checkpoint}"), parse_spec(f"ppo:{tiny_checkpoint}")
+    meet: each game replayed one decision at a time ends in the same position. A guess reads the
+    moves so far, a scripted seat's among them, which never pass through Python in a match."""
+    look = parse_spec(f"look:{tiny_checkpoint}")
+    plain = parse_spec(f"ppo:{tiny_checkpoint}" if other == "ppo" else other)
     played = play_lineup("mini", 2, [look.player(), plain.player()], seed_root=60, blocks=2)
     for seed, rotation, final in zip(
         played.block_seed.tolist(), played.rotation.tolist(), played.final_hash, strict=True

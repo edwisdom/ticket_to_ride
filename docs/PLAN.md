@@ -575,6 +575,11 @@ throws that away. That's what the learned belief head fixes.
 
 ### 7.3 Belief modeling
 
+*(Superseded 2026-12-31 for two players. `rl/guess.py` lists every hand there may be, and asks our own
+network about each by Bayes' rule, or a small fitted network where that does not explain the play. It
+needs neither particles nor a head on the big network. Whether such a head would help the training is
+still open. See docs/WORKLOG.md.)*
+
 Two components, both needed:
 
 - **Particle filter over ticket assignments** (M≈200 particles, each a consistent assignment of tickets to
@@ -1263,12 +1268,12 @@ its supervised policy -- and exploiters initialized away from the main agent, si
 warm-started from it inherits its style; a higher forced-draw rate; opponents sampled from the
 population's equilibrium (PSRO's meta-Nash over the payoff matrix) if PFSP starts to cycle. 6.2, the history features (`OBS_VERSION` 4) and the history probe
 (§14.1), and the opponent-ticket belief head (§6.3), which R2's belief-driven determinization
-needs anyway. Runs stay local: an iteration is ~25 minutes.
+needs anyway *(not any more: see §7.3)*. Runs stay local: an iteration is ~25 minutes.
 
 **Phase 5 no longer comes before Phase 7.** Its exit criterion -- ISMCTS-1000 with H3 rollouts
 beating H4 by +100 -- measures a search ~500 Elo below the policy it would guide, and is dropped.
 Its machinery is still needed, by R2: the determinization sampler and its validator, the particle
-filter, and batched SO-ISMCTS in Rust, proven correct by strength that is monotone in
+filter *(not any more: see §7.3)*, and batched SO-ISMCTS in Rust, proven correct by strength that is monotone in
 simulations. That becomes Phase 7's first sub-phase, built with the learned policy as the prior
 and the learned value at the leaves from the start. Phase 7 follows 6.1: R2 needs a prior and a
 value that are not an exploit, and search at decision time is the strongest remaining lever

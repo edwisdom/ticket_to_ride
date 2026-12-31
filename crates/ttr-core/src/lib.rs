@@ -20,15 +20,18 @@ pub mod board;
 pub mod board_gen;
 pub mod config;
 pub mod graph;
+pub mod hands;
 pub mod hashing;
 pub mod heuristic;
 pub mod numeric;
 pub mod obs;
 pub mod obs_spec;
+pub mod record;
 pub mod resample;
 pub mod rng;
 pub mod scoring;
 pub mod state;
+pub mod ticket_features;
 pub mod vecenv;
 
 // Obviously-correct slow paths that the fast ones are tested against. Test-only: they

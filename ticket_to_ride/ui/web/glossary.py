@@ -55,9 +55,9 @@ TERMS = {
     "policy": "A learned agent: the probability its policy gives this move. It plays the "
     "most probable one, unless it looks ahead.",
     "win_rate": "Look-ahead: the share of playouts won after this move, a draw counting half. "
-    "A playout deals the hidden cards and tickets again and lets the network play both sides "
-    "to the end. It is for comparing moves. As a chance of winning it is too high, because "
-    "tickets dealt at random seldom fit the other side's track.",
+    "A playout deals the hidden cards and tickets again, the other side's tickets from a guess "
+    "at them, and lets the network play both sides to the end. It is for comparing moves, not a "
+    "chance of winning.",
 }
 
 #: Inputs behind the terms, each in its own unit.
@@ -87,7 +87,7 @@ FACTS = {
     "logit": "A learned agent: the policy's raw score for this move, before the softmax.",
     "policy": TERMS["policy"],
     "mean_margin": "Look-ahead: the average final score difference over the playouts, in "
-    "points (positive: ahead). Too high in the same way as the win rate.",
+    "points (positive: ahead).",
 }
 
 #: Quantities of the whole decision.

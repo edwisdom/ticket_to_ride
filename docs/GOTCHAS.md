@@ -451,12 +451,27 @@ too good, look here first.
 
 ### A playout's win rate is not a chance of winning
 
-The redeal gives the other side random tickets, and those seldom fit the track it has built, so
-playouts make it look worse off than it is. At 538 late positions of the plain agent against itself
-they gave the side to move 0.83 and +24 points, where the games gave it 0.50 and 0. With the real
-tickets kept it was 0.54 and +3, so the tickets are nearly all of it. Moves tried on the same redeals
-share most of the error: compare them with each other, and don't quote the number itself. Near 1 the
-comparison goes blind too, because a move that wins 0.96 of its playouts cannot be beaten by 0.05.
+Dealt evenly, the other side's tickets seldom fit the track it has built, so playouts make it look
+worse off than it is. At 538 late positions of the plain agent against itself they gave the side to
+move 0.83 and +24 points, where the games gave it 0.50 and 0. With the real tickets kept it was 0.54
+and +3, so the tickets are nearly all of it.
+
+Since 2026-12-31 they are drawn from a guess (`rl/guess.py`). In the network's games against itself
+the number is then nearly right: 0.57, where the games gave 0.50 and even odds 0.85. Of anyone else
+the guess knows less, and the playouts let everyone play on as our network would, so against a person
+the number may still be far off. Moves tried on the same redeals share most of the error: compare
+them with each other, and don't quote the number itself. Near 1 the comparison goes blind too,
+because a move that wins 0.96 of its playouts cannot be beaten by 0.05.
+
+### Our network explains its own play and nobody else's
+
+By Bayes' rule with our own network, a guess at the other side's tickets gains 3.5 nats over even
+odds on that network's own hands. On other bots' hands it gains nothing, and on H6's it is worse than
+even odds: H6 never makes the moves our network would have made with its tickets, so the real hand
+looks impossible. Matches of the network against itself show only the gain. `rl/guess.py` therefore
+weighs how well our network explains the play, and otherwise asks a network that reads every ticket
+alike and was fitted on several players. Judge anything that models the other side on H6 as well, and
+never fit it on H6.
 
 ### A one-block bootstrap is a point, not an interval
 

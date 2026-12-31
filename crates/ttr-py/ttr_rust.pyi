@@ -13,6 +13,8 @@ from collections.abc import Buffer, Sequence
 from typing import Any
 
 CONTRACT_VERSION: int
+#: The most tickets a hand may have for `score_hands` to list every hand there is.
+LISTED: int
 
 class IllegalAction(Exception):  # noqa: N818 - mirrors engine.state.IllegalAction
     """An action that is not legal in the current state."""
@@ -64,6 +66,10 @@ def random_playouts(
 ) -> tuple[int, int, float]:
     """Play `games` random games entirely inside Rust. Returns `(games, steps, seconds)`."""
 
+def score_hands(possible: int, k: int, single: Buffer, pair: Buffer) -> tuple[bytes, bytes]:
+    """Every hand of `k` of the `possible` tickets as a mask (uint32, ascending), and its score
+    (float64): `single` (`[n]`) for each ticket in it, `pair` (`[n, n]`) for each two."""
+
 class Rng:
     """A PCG-XSH-RR 64/32 stream. Hold one and advance it across determinizations rather
     than reseeding per call, which would make consecutive samples correlated."""
@@ -98,6 +104,10 @@ class Game:
     def action_to_string(self, action: int) -> str: ...
     def decode_action(self, action: int) -> DecodedAction:
         """What an action id means, from the one place the layout lives."""
+
+    def record(self, state: State, seat: int) -> Record:
+        """What `seat` has seen of the two-player game `state` is a position of. Raises
+        `ValueError` for a redeal, and for a state whose game keeps no history."""
 
 class DecodedAction:
     """An action id decoded. Fields that do not apply to `kind` are `None` (or empty)."""
@@ -155,7 +165,7 @@ class State:
         """Competition ranks under the full tiebreak chain, 1 for first."""
 
     def longest_trails(self) -> list[int]: ...
-    def resample_from_infoset(self, observer: int, rng: Rng) -> State: ...
+    def resample_from_infoset(self, observer: int, rng: Rng, odds: Odds | None = None) -> State: ...
     def assert_consistent(self, public: State, observer: int) -> None: ...
     def observation(self, player: int) -> list[float]: ...
     @property
@@ -268,6 +278,59 @@ class ArenaSeats:
     n_keep: list[int]
     n_keep_extra: list[int]
     n_pass: list[int]
+
+class Record:
+    """What one seat has seen of a two-player game: all that a guess at the other side's tickets
+    may read. Sets of tickets are masks, one bit each."""
+
+    @property
+    def held(self) -> int:
+        """How many tickets the other side holds."""
+
+    @property
+    def possible(self) -> int:
+        """The tickets it may hold."""
+
+    @property
+    def offered(self) -> int:
+        """The tickets it may have been offered at the opening."""
+
+    @property
+    def kept(self) -> int:
+        """How many of them it kept."""
+
+    def actions(self) -> list[int | None]:
+        """Its decisions since, oldest first; `None` where it chose tickets."""
+
+    def pair_waste(self) -> bytes:
+        """int16 `[n_tickets, n_tickets]`: the trains it has wasted if it holds both tickets, up
+        to a number that is the same for every hand; on the diagonal, if it holds that one."""
+
+    def card_histories(self, m: int, rng: Rng) -> bytes:
+        """uint8 `[m, 1 + len(actions()), card types]`: `m` ways its cards may have come to it,
+        at the opening choice and at each decision since."""
+
+    def encode_decision(
+        self, i: int, hands: Buffer, cards: Buffer, obs: Buffer, mask: Buffer
+    ) -> None:
+        """What it saw at decision `i` had it held each of `hands` (uint32 `[H]`) with
+        `cards[0]`, then `hands[0]` with each of `cards` (uint8 `[M, card types]`): fills `obs`
+        (float32 `[H + M, obs]`), and `mask` (uint8 `[M, actions]`) for each of `cards`. Raises
+        `ValueError` for a choice of tickets: what it chose from is hidden."""
+
+    def encode_opening(self, offers: Buffer, cards: Buffer, obs: Buffer, mask: Buffer) -> None:
+        """What it saw at its opening choice had it been offered each of `offers` (uint8
+        `[N, 3]`), with `cards` (uint8 `[M, card types]`) in turn: fills `obs` (float32
+        `[N, obs]`) and `mask` (uint8 `[actions]`), the same for every offer."""
+
+    def features(self) -> bytes:
+        """What the small network reads (`rl/ticket_net.py`): uint8."""
+
+class Odds:
+    """How likely each hand of tickets is to be the other side's."""
+
+    def __init__(self, hands: Buffer, p: Buffer) -> None:
+        """`hands` as masks (uint32) and how likely each is (float64), not all zero."""
 
 class VecEnv:
     def __init__(

@@ -65,8 +65,9 @@ class BatchPolicy(Protocol):
 
 @runtime_checkable
 class PositionPolicy(Protocol):
-    """A learned player that plays on from the positions themselves: one action for each, with
-    the seed of the game it is in, as `Bot.begin_game` gets it."""
+    """A learned player that plays on from the positions themselves, which carry their games'
+    moves so far: one action for each, with the seed of the game it is in, as `Bot.begin_game`
+    gets it."""
 
     def act_positions(
         self, states: Sequence[ttr_rust.State], game_ids: Sequence[int]
@@ -166,7 +167,8 @@ def _table(
     # Seat `s` holds entry `(s - r) % P`: the inverse of "entry i sits at (i + r) % P", as
     # in `arena.rs`.
     at = [(s - rotation) % n_players for s in range(n_players)]
-    env = ttr_rust.VecEnv(map_name, n_players, blocks, seed_root)
+    # A player handed positions may ask what led to them (`Game.record`).
+    env = ttr_rust.VecEnv(map_name, n_players, blocks, seed_root, track_history=True)
     seats = [p if isinstance(p, str) else "learner" for p in (lineup[i] for i in at)]
     for e in range(blocks):
         env.assign(e, seats)
