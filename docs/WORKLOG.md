@@ -8,9 +8,9 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 ## 2026-12-31 — The agent guesses the other side's tickets, and learns for a second night
 
 Look-ahead used to imagine random tickets for the other side. It now guesses them from the track that
-side has laid. With the guess the agent beats itself without it 0.715 [0.689, 0.740] over 1,000 games.
-Against H6, which nothing in the guess was fitted on, it scores 0.938 [0.915, 0.960] over 400 games, and 0.885 without
-the guess.
+side has laid. With the guess the agent beats itself without it 0.715 [0.689, 0.740] over 1,000 games. That
+flatters it, because its playouts know exactly how its own network answers. Against two strangers that go for
+their tickets, H6 and a snapshot of the first night, the guess is worth 4 points in 100 [2, 6] over 900 games.
 
 A second night of self-play made a network that beats the first night's 0.637 [0.631, 0.643] over 20,000 games. With
 the guess it is the new agent, and it beats the one of 30 December 0.738 [0.712, 0.763] over 1,000 games.
@@ -86,21 +86,34 @@ USA, two players, every deck from both seats. Intervals are over decks.
 | --- | --- | --- | --- | --- |
 | look-ahead with the guess v without | 5,600,000,000 | 1,000 | **0.715 [0.689, 0.740]** | +4.8 |
 | look-ahead told the real tickets v without | 5,600,000,000 | 300 | 0.803 [0.760, 0.847] | +5.6 |
-| look-ahead with the guess v H6 | 5,700,000,000 and 5,660,000,000 | 400 | **0.938 [0.915, 0.960]** | |
-| look-ahead without it v H6 | the same | 400 | 0.885 [0.853, 0.915] | |
-| the plain network v H6 | the same | 400 | 0.873 [0.840, 0.905] | |
-| look-ahead with the guess v the rusher | 5,720,000,000 | 200 | 0.980 [0.960, 0.995] | +44.7 |
-| look-ahead without it v the rusher | 5,720,000,000 | 200 | 0.995 [0.985, 1.000] | +43.8 |
 | the new agent v the one of 30 December | 5,900,000,000 | 1,000 | **0.738 [0.712, 0.763]** | +6.6 |
 | the new agent v H6 | 5,700,000,000 and 5,660,000,000 | 400 | **0.940 [0.917, 0.963]** | |
 | the new agent v the first night's network with the guess | 5,910,000,000 | 500 | 0.596 [0.554, 0.636] | +4.3 |
 
-The first seven rows are the first night's network. The new agent is the second night's, with the guess.
+The first two rows are the first night's network. The new agent is the second night's, with the guess.
 
-- **Against H6 the guess is worth 5 points** (+0.052 [+0.022, +0.085], deck by deck). Look-ahead without it was worth one
-  at most (+0.013 [−0.005, +0.033]). The first 300 games alone had said 7. The next 100 said none.
-- **A wrong guess costs little.** The rusher's tickets have hardly anything to do with its track, so the guess misreads
-  it. The agent still wins 98 games of 100, and by as much as before.
+### Against players it doesn't know
+
+Our own network is the one player whose answers the playouts get exactly right. These four are strangers. Every column is
+on its own decks, the same ones down the column.
+
+| | H6 | a snapshot of the first night | quickfade | the rusher |
+| --- | --- | --- | --- | --- |
+| goes for its tickets | yes | yes, finishes 1.1 a game | no | no |
+| our network alone | 0.873 | 0.822 | 0.920 | |
+| looking ahead, tickets dealt evenly | 0.885 | 0.902 | 0.990 | 0.995 |
+| looking ahead with the guess | 0.938 | 0.935 | 0.990 | 0.980 |
+| what the guess adds | +0.052 [+0.022, +0.083] | +0.033 [+0.005, +0.061] | 0.000 [−0.015, +0.015] | −0.015 [−0.040, +0.005] |
+| games, and which network of ours | 400, first night | 500, second | 200, second | 200, first |
+| first deck, in billions | 5.70 and 5.66 | 5.80 | 5.81 | 5.72 |
+
+- **Against players that go for their tickets the guess adds 4 points** (+0.042 [+0.021, +0.063] for H6 and the snapshot
+  together). Against those that don't, it is wrong and costs nothing we could measure (−0.007 [−0.020, +0.005]).
+- **Looking ahead helps against strangers without a guess too:** 8 points against the snapshot and 7 against quickfade. Only
+  against H6 did it add next to nothing.
+- **The new agent beats the snapshot 0.935, and the agent of 30 December beats it 0.874,** on the same 250 decks.
+- The snapshot is the first night's network after 0.93 of its 2.2 billion decisions. Of the learned agents from elsewhere only
+  DeepTTR goes for its tickets, and that is tested on its own. Quickfade and October's champions finish at most 0.07 a game.
 
 **It blocks more.** Counted over 100 games in each cell. A block is a claim that leaves an open ticket of the other side at
 least two trains longer.
@@ -152,6 +165,10 @@ fresh games, both plain. The bar was 0.55.
   Every gain in margin is clear, with intervals of about ±0.6 at the widest. **So against H3 to H5 the win rate no
   longer shows progress.** Even the full agent, on the same 100 decks, scores 0.975 against H3 where its plain network
   scores 0.970. H6 still tells players apart: with look-ahead and the guess both networks get 0.94 against it.
+
+- **It also gains against older versions of the first night's network,** which finish 1.1 to 1.35 tickets a game. Against six
+  snapshots from 0.93 to 1.94 billion decisions it scores 6 to 15 points more than the first night's network does (2,000
+  games each).
 
 ### What didn't help
 
