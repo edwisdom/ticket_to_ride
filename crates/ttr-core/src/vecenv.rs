@@ -118,17 +118,30 @@ pub struct VecEnv {
 
 impl VecEnv {
     pub fn new(game: Game, n_envs: usize, base_seed: u64) -> Self {
-        assert!(n_envs > 0, "a VecEnv needs at least one environment");
-        let states: Vec<State> = (0..n_envs)
+        let states = (0..n_envs)
             .map(|i| game.new_initial_state(base_seed + i as u64))
             .collect();
-        let obs_size = obs::observation_size(&states[0]);
-        let n_players = states[0].n_players();
+        Self::from_states(game, states)
+    }
+
+    /// A batch that carries on from given positions of `game`, every seat the learner's: how
+    /// a search plays its samples out. Action counts start at zero.
+    pub fn from_states(game: Game, states: Vec<State>) -> Self {
+        let n_envs = states.len();
+        assert!(n_envs > 0, "a VecEnv needs at least one environment");
+        let n_players = game.cfg.n_players;
+        assert!(
+            states
+                .iter()
+                .all(|s| std::ptr::eq(s.board, game.board) && s.n_players() == n_players),
+            "every position of a VecEnv is one of the same game"
+        );
+        let seeds: Vec<u64> = states.iter().map(|s| s.seed).collect();
         Self {
             n_actions: game.space.n as usize,
-            obs_size,
-            seeds: (0..n_envs).map(|i| base_seed + i as u64).collect(),
-            next_seed: base_seed + n_envs as u64,
+            obs_size: obs::observation_size(&states[0]),
+            next_seed: seeds.iter().max().map_or(0, |&seed| seed.wrapping_add(1)),
+            seeds,
             caches: vec![obs::EncoderCache::new(); n_envs],
             scripted: (0..n_envs).map(|_| Vec::new()).collect(),
             coverage: vec![vec![Coverage::default(); n_players]; n_envs],
@@ -571,6 +584,63 @@ mod tests {
                 assert_eq!(a.state_hash(), b.state_hash(), "env {i} diverged from solo");
             }
         }
+    }
+
+    #[test]
+    fn a_batch_carries_on_from_given_positions() {
+        // What a search does: copies of positions from anywhere in a game, played out side by
+        // side, must go where each would have gone alone and look the same on the way.
+        let g = game("usa", 2);
+        let mut rng = policy_stream(31);
+        let mut singles: Vec<State> = [3, 60, 0, 110]
+            .iter()
+            .zip([40, 12, 77, 12])
+            .map(|(&moves, seed)| {
+                let mut state = g.new_initial_state(seed);
+                for _ in 0..moves {
+                    state.step(state.sample_legal(&mut rng).unwrap()).unwrap();
+                }
+                state
+            })
+            .collect();
+        let mut env = VecEnv::from_states(g.clone(), singles.clone());
+        assert_eq!(env.seeds(), [40, 12, 77, 12]);
+
+        let mut buffer = vec![0.0f32; env.len() * env.obs_size()];
+        let mut want = vec![0.0f32; env.obs_size()];
+        while !singles.iter().all(State::is_terminal) {
+            env.observe_current(&mut buffer);
+            for (state, got) in singles.iter().zip(buffer.chunks(want.len())) {
+                obs::encode(state, state.current_player() as usize, &mut want);
+                assert_eq!(got, &want[..]);
+            }
+            let actions: Vec<u16> = singles
+                .iter()
+                .map(|s| s.sample_legal(&mut rng).unwrap_or(0))
+                .collect();
+            env.step(&actions).unwrap();
+            for (single, &action) in singles.iter_mut().zip(&actions) {
+                if !single.is_terminal() {
+                    single.step(action).unwrap();
+                }
+            }
+            for (a, b) in env.states().iter().zip(&singles) {
+                assert_eq!(a.state_hash(), b.state_hash());
+            }
+        }
+        // A finished environment starts a game nobody in the batch has played.
+        env.auto_reset();
+        assert_eq!(env.seeds(), [78, 79, 80, 81]);
+    }
+
+    #[test]
+    #[should_panic(expected = "one of the same game")]
+    fn a_batch_refuses_a_position_of_another_game() {
+        let states = vec![
+            game("mini", 2).new_initial_state(1),
+            game("mini", 3).new_initial_state(1),
+        ];
+        let _ = VecEnv::from_states(game("mini", 2), states);
     }
 
     #[test]

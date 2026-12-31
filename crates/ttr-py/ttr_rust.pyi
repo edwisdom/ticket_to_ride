@@ -9,7 +9,7 @@ Kept next to `Cargo.toml` and shipped by maturin. It is hand-written, so it can 
 `src/lib.rs`; `tests/unit/rust/test_stub_matches_module.py` asserts the two agree.
 """
 
-from collections.abc import Buffer
+from collections.abc import Buffer, Sequence
 from typing import Any
 
 CONTRACT_VERSION: int
@@ -279,6 +279,14 @@ class VecEnv:
         *,
         track_history: bool = ...,
     ) -> None: ...
+    @staticmethod
+    def from_states(game: Game, states: Sequence[State]) -> VecEnv:
+        """A batch that carries on from positions of `game`, each copied. Every seat is the
+        learner's until `assign`."""
+
+    def state(self, env: int) -> State:
+        """A copy of one environment's position."""
+
     @property
     def n_envs(self) -> int: ...
     @property

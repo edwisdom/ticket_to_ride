@@ -53,6 +53,28 @@ def test_python_only_sees_the_learner_and_reads_results_before_reset(rust: Modul
     assert not returns.any()
 
 
+def test_a_batch_carries_on_from_positions_it_copied(rust: ModuleType) -> None:
+    game = rust.Game("mini", 2)
+    states = [game.new_initial_state(seed) for seed in (5, 9)]
+    for state, moves in zip(states, (4, 11), strict=True):
+        for _ in range(moves):
+            state.step(state.legal_actions()[-1])
+    before = [state.state_hash() for state in states]
+
+    env = rust.VecEnv.from_states(game, states)
+    assert (env.n_envs, env.seeds) == (2, [5, 9])
+    assert [env.state(i).state_hash() for i in range(2)] == before
+    # Copies both ways: neither the batch nor a position taken from it moves the other.
+    env.state(0).step(env.state(0).legal_actions()[0])
+    env.step([state.legal_actions()[0] for state in states])
+    assert [state.state_hash() for state in states] == before
+    for state in states:
+        state.step(state.legal_actions()[0])
+    assert [env.state(i).state_hash() for i in range(2)] == [s.state_hash() for s in states]
+    with pytest.raises(ValueError, match="out of range"):
+        env.state(2)
+
+
 def test_a_bad_assignment_is_refused(rust: ModuleType) -> None:
     env = rust.VecEnv("mini", 2, 1, 0)
     with pytest.raises(ValueError, match="unknown seat"):
