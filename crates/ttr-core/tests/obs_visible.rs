@@ -23,9 +23,7 @@ use std::collections::BTreeSet;
 use common::{all_configs, game, observe};
 use rayon::prelude::*;
 use ttr_core::board::Board;
-use ttr_core::config::{
-    CLOSED, EMPTY_SLOT, FREE, NO_TICKET, NOT_TRIGGERED, PHASE_NAMES, PHASE_TERMINAL,
-};
+use ttr_core::config::{CLOSED, EMPTY_SLOT, FREE, NOT_TRIGGERED, PHASE_NAMES, PHASE_TERMINAL};
 use ttr_core::heuristic::{Heuristic, HeuristicParams, Tier};
 use ttr_core::obs::spec_for;
 use ttr_core::resample::resample_from_infoset;
@@ -252,27 +250,6 @@ fn read(board: &Board, view: &[f32]) -> Seen {
     }
 }
 
-/// `state` with everything `me` cannot see dealt again: the cards by the infoset sampler, and
-/// which ticket is which among the opponents' tickets, an opponent's offer and the deck.
-fn redealt(state: &State, me: usize, rng: &mut Pcg32) -> State {
-    let mut other = resample_from_infoset(state, me, rng);
-    let hidden_offer = usize::from(state.cur) != me;
-    let mut pool: Vec<u8> = (0..state.board.n_tickets as u8)
-        .filter(|t| state.tickets[me] >> t & 1 == 0 && (hidden_offer || !state.offer.contains(t)))
-        .collect();
-    rng.shuffle(&mut pool);
-    let mut deal = || pool.pop().expect("as many tickets as before");
-    for seat in (0..state.n_players()).filter(|&seat| seat != me) {
-        other.tickets[seat] = (0..state.tickets[seat].count_ones()).fold(0, |m, _| m | 1 << deal());
-    }
-    let offer = other.offer.iter_mut().filter(|_| hidden_offer);
-    for slot in offer.chain(&mut other.tdeck).filter(|t| **t != NO_TICKET) {
-        *slot = deal();
-    }
-    assert!(pool.is_empty(), "tickets left over: {pool:?}");
-    other
-}
-
 /// Visit every decision of `random` uniformly random games and `h3` H3 games on every map
 /// and seat count, and gather what the visits return.
 fn at_every_decision<T, F>(random: u64, h3: u64, visit: F) -> BTreeSet<T>
@@ -365,7 +342,7 @@ fn nothing_a_seat_cannot_see_is_in_its_observation() {
         }
         let mut hidden = vec![];
         for me in 0..state.n_players() {
-            let other = redealt(state, me, rng);
+            let other = resample_from_infoset(state, me, rng);
             assert_eq!(
                 observe(&other, me),
                 observe(state, me),

@@ -381,12 +381,14 @@ impl PyState {
 
     // -- search hooks ------------------------------------------------------
 
-    /// Sample a state consistent with everything `observer` can see (PLAN.md §5.5).
+    /// Sample a state consistent with everything `observer` can see (PLAN.md §5.5), and
+    /// holding nothing real that it cannot.
     ///
-    /// Opponents' blind-drawn cards and the undrawn deck are resampled; the observer's
-    /// hand, the discard, the display, ticket holdings and every public counter are
-    /// reproduced exactly. Two documented approximations -- reshuffle-boundary correlation
-    /// and the ticket ring's return order -- are described in `ttr_core::resample`.
+    /// Opponents' blind-drawn cards, their tickets and open offer, both decks and the next
+    /// reshuffle are dealt again; the observer's hand, tickets and offer, the discard, the
+    /// display and every public counter are reproduced exactly. Two documented
+    /// approximations -- reshuffle-boundary correlation, and tickets dealt uniformly whatever
+    /// a player's track suggests -- are described in `ttr_core::resample`.
     fn resample_from_infoset(&self, observer: usize, rng: &mut PyRng) -> PyResult<Self> {
         self.check_seat(observer)?;
         Ok(Self {

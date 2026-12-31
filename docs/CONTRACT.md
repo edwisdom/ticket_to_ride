@@ -353,9 +353,10 @@ than playing new ones: H3 has been re-tuned since they were recorded, and plays 
 - **Anything derived** — adjacency, buckets, distance tables, the DSU. All are pure
   functions of the frozen data and may be reorganized freely for speed.
 - **Determinization** (`resample_from_infoset`) — a *sampler*, not a draw. It never
-  advances `State.rng` and never touches the materialized permutation, so two
-  implementations may legitimately produce different particles. It is validated against
-  the public state by `assert_consistent`, not against another implementation.
+  advances the game's `State.rng` or touches its materialized permutations; a sample gets
+  its own of each, from the caller's stream. So two implementations may legitimately
+  produce different particles. It is validated against the public state by
+  `assert_consistent`, not against another implementation.
 
 ---
 
