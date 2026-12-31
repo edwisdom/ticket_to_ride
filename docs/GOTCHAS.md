@@ -449,6 +449,15 @@ tests in `resample.rs` can: `a_sample_depends_only_on_what_the_observer_sees`, a
 `every_unseen_card_and_ticket_is_equally_likely_in_every_hidden_place`. If a search ever looks
 too good, look here first.
 
+### A playout's win rate is not a chance of winning
+
+The redeal gives the other side random tickets, and those seldom fit the track it has built, so
+playouts make it look worse off than it is. At 538 late positions of the plain agent against itself
+they gave the side to move 0.83 and +24 points, where the games gave it 0.50 and 0. With the real
+tickets kept it was 0.54 and +3, so the tickets are nearly all of it. Moves tried on the same redeals
+share most of the error: compare them with each other, and don't quote the number itself. Near 1 the
+comparison goes blind too, because a move that wins 0.96 of its playouts cannot be beaten by 0.05.
+
 ### A one-block bootstrap is a point, not an interval
 
 Resampling a single seed block draws the same games every time, so a competitor with one

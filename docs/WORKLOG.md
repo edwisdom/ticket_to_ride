@@ -5,6 +5,110 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-30 — The agent looks ahead, and a person can play it
+
+The trial below is now an agent. `look:<checkpoint>` is the same network looking ahead late in the
+game, in the web lobby, in matches and in ratings. The night's agent with it beats itself without it
+0.659 [0.621, 0.697] on the same decks from both seats. Against H6 it scores 0.870 [0.815, 0.920]
+and the plain agent 0.860 [0.810, 0.910]. A look takes 0.2 s as a rule and 0.8 s at worst. Nothing
+was trained or tuned.
+
+```bash
+uv run ttr serve --agents h6,ppo:runs/champions/self-play-night.pt,look:runs/champions/self-play-night.pt
+```
+
+### First, the leak
+
+`resample_from_infoset` kept every opponent's real tickets. It now deals again everything the seat
+cannot see, for any number of seats: hands, tickets, open offers, both decks and the next reshuffle.
+That last one was a second leak, and the trial had it too: a playout that outlasted the deck saw the
+discard come back in its real order. Only tests relied on the old behaviour. Two new ones hold the
+redeal to this, and each of six leaks put back on purpose fails at least one of them.
+
+### The agent (`rl/lookahead.py`)
+
+The trial's rule and numbers: once either side has 30 trains or fewer, every move (one payment per
+route) on 12 redeals, then the best five and the network's own on 100 fresh ones, and another move
+only for a gain of 0.05 and 2.5 standard errors.
+
+- **It decides as the trial did.** On the same redeals at 152 late positions it chose the trial's
+  move every time. Every playout ended the same too, once ties in the screening were broken the same
+  way.
+- **It knows only what its seat sees.** A test deals the hidden things again and requires the same
+  move, and the same end to every playout behind it. The night's agent itself passed the same check
+  at 179 late positions of its own games.
+- **The same question gets the same answer.** The redeals are drawn from the game, the seat and the
+  turn. The server needs that, because it rebuilds and reviews a game by asking for every past move
+  again.
+- **It is a player of its own in the ratings,** and the rule's numbers are part of its identity.
+  Change one and it is a new player; a game begun against the old one can no longer be carried on.
+
+### Games
+
+USA, two players, the same decks from both seats. Intervals are over decks.
+
+| | decks | games | score | margin |
+| --- | --- | --- | --- | --- |
+| look-ahead v plain | 3,100,000,000–099 | 200 | 0.670 [0.615, 0.725] | +9.8 |
+| look-ahead v plain | 3,200,000,000–069 | 140 | 0.643 [0.593, 0.700] | +7.4 |
+| both together | | 340 | **0.659 [0.621, 0.697]** | +8.8 |
+| look-ahead v H6 | 3,100,000,000–099 | 200 | 0.870 [0.815, 0.920] | +37.2 |
+| plain v H6 | the same | 200 | 0.860 [0.810, 0.910] | +35.9 |
+
+- **As the trial said.** On the trial's own 100 decks it scores 0.635 [0.590, 0.685], and the trial
+  0.655. It looks 12.7 times a game and changes 1.1 moves (counted over 50 of the games); the trial,
+  12.6 and 1.1.
+- **Against H6 the gain is too small to see:** +0.010 [−0.025, +0.045] on the same decks. It looks 19
+  times a game there and changes 0.4 moves (over 16 games). The trial saw the same from 20 trains.
+- What it is worth against a person is still unknown.
+
+### Time
+
+| through the real server | typical | worst |
+| --- | --- | --- |
+| a look (140 of them, in eight whole games) | 0.17 s | 0.57 s |
+| any other move | 1 ms | 6 ms |
+| reconnecting to a late game after a restart (two games) | | 2.6 s, 6.9 s |
+| opening a review for the first time (two games) | | 1.8 s, 5.8 s |
+
+The slowest look found anywhere was 0.77 s, in a game against H1. The last two rows ask for every
+past look again. The server used to do the first of them on its event loop, which would have held up
+everybody's games; it uses a worker thread now, once per game however many connections ask. Other
+requests were answered within 9 ms meanwhile.
+
+### What holds it back: the tickets it imagines
+
+Tickets dealt at random seldom fit the track the other side has built, so playouts make that side
+look worse off than it is. At 538 late positions from 60 games of the plain agent against itself, for
+the side to move:
+
+| | win rate | margin |
+| --- | --- | --- |
+| how those games ended | 0.50 | 0 |
+| playouts, as the agent does them | 0.83 | +24 |
+| playouts with the real tickets kept, in a build made only for this check | 0.54 | +3 |
+
+So most looks start near the top of the scale, with little room for a gain to show. "No room" below
+means the network's own move already won over 0.95 of its playouts, so nothing could beat it by 0.05.
+From 44 of the look-ahead games against the plain agent:
+
+| trains left, the lower side | looks | playouts | really won | no room | changed |
+| --- | --- | --- | --- | --- | --- |
+| 21 to 30 | 199 | 0.82 | 0.69 | 15% | 9.5% |
+| 11 to 20 | 169 | 0.93 | 0.64 | 46% | 10.7% |
+| 10 or fewer | 218 | 0.96 | 0.68 | 74% | 4.6% |
+
+Nearly half of all looks (46%) had no room. Tickets dealt to fit the track should therefore make the
+comparisons truer and let more gains show. The place for them is `deal_tickets` in `resample.rs`.
+
+Until then the win rate in a review is for comparing moves and not a chance of winning. Its
+explanation there says so, and so does GOTCHAS.md. The win rates in the entry below are the same kind.
+
+**Files.** `runs/2026-12-30-look-ahead`: the 740 games (`matches.db`), the arena's output, the eight
+server games' times, and the scripts behind the checks.
+
+---
+
 ## 2026-12-30 — The first games against a person, and a test of look-ahead
 
 Edwin played the night's agent twice and each won once. The game the agent won turned on a gap in
