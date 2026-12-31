@@ -1,5 +1,5 @@
 <!--
-  The game so far, in the server's plain English, newest at the bottom.
+  The game so far, in the server's plain English, newest at the bottom and kept in view.
 -->
 <script lang="ts">
   import type { LogEntry } from '../api/protocol';
@@ -8,13 +8,14 @@
   let { log, current = null }: { log: LogEntry[]; current?: number | null } = $props();
 
   let list = $state<HTMLOListElement>();
+  let height = $state(0);
   $effect(() => {
-    void log.length;
+    void [log.length, height];
     if (list && current === null) list.scrollTop = list.scrollHeight;
   });
 </script>
 
-<ol class="log" bind:this={list}>
+<ol class="log" bind:this={list} bind:clientHeight={height}>
   {#each log as entry (entry.ply)}
     <li class:current={entry.ply === current}>
       <span class="seat-dot" style="background: {seatColor(entry.seat).fill}"></span>

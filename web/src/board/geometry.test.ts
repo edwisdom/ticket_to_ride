@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { carEnds, couplings, plaqueRect, scoreMarkers } from './geometry';
-import type { Car } from './layout';
+import mini from '../../../ticket_to_ride/data/layout/mini.json';
+import usa from '../../../ticket_to_ride/data/layout/usa.json';
+import { carEnds, couplings, legendBox, scoreMarkers } from './geometry';
+import { covered, spaces } from './labels';
+import type { Car, Layout } from './layout';
 
 describe('couplings', () => {
   it('joins the facing ends of consecutive cars', () => {
@@ -31,12 +34,16 @@ describe('carEnds', () => {
   });
 });
 
-describe('plaqueRect', () => {
-  it('aligns the plaque on its anchor', () => {
-    // Anchored at its left middle, east of the city.
-    expect(plaqueRect([100, 50, 0, 0.5], 40, 13, [4, 2.5])).toEqual({ x: 100, y: 41, w: 48, h: 18 });
-    // Anchored at its bottom centre, north of the city.
-    expect(plaqueRect([100, 50, 0.5, 1], 40, 13, [4, 2.5])).toEqual({ x: 76, y: 32, w: 48, h: 18 });
+describe('legendBox', () => {
+  it('stays on the map and clear of the tracks', () => {
+    for (const layout of [usa, mini] as unknown as Layout[]) {
+      const box = legendBox(layout)!;
+      expect(box.x).toBeGreaterThan(layout.square);
+      expect(box.y).toBeGreaterThan(layout.square);
+      expect(box.x + box.w).toBeLessThan(layout.size[0] - layout.square);
+      expect(box.y + box.h).toBeLessThan(layout.size[1] - layout.square);
+      for (const { poly } of spaces(layout)) expect(covered(poly, box)).toBe(0);
+    }
   });
 });
 

@@ -6,20 +6,20 @@
   import { onDestroy, untrack } from 'svelte';
   import { loadBoard } from '../api/boards';
   import { api } from '../api/http';
-  import type { Action, ClaimAction, Glossary, KeepAction, PassAction, SeatView } from '../api/protocol';
+  import type { Action, ClaimAction, Glossary, KeepAction, PassAction } from '../api/protocol';
   import Board from '../board/Board.svelte';
   import type { BoardModel } from '../board/layout';
-  import { seatColor } from '../board/palette';
-  import CardChips from '../cards/CardChips.svelte';
-  import TicketCard from '../cards/TicketCard.svelte';
-  import TrainCard from '../cards/TrainCard.svelte';
+  import CardCounts from '../cards/CardCounts.svelte';
+  import HandCard from '../cards/HandCard.svelte';
   import GameLog from '../game/GameLog.svelte';
   import Market from '../game/Market.svelte';
   import PaymentPicker from '../game/PaymentPicker.svelte';
   import Reasoning from '../game/Reasoning.svelte';
   import ScoreSheet from '../game/ScoreSheet.svelte';
   import SeatPanel from '../game/SeatPanel.svelte';
+  import SeatTable from '../game/SeatTable.svelte';
   import { GameSession, SPEEDS, type Speed } from '../game/session.svelte';
+  import TicketList from '../game/TicketList.svelte';
   import TicketOffer from '../game/TicketOffer.svelte';
   import { yourTurn } from '../game/turn';
   import { href } from '../router';
@@ -58,7 +58,6 @@
   const closed = $derived(model && view ? model.segments.map((s) => view.closed.includes(s.index)) : []);
   const recent = $derived(session.last?.action.kind === 'claim' ? session.last.action.segment : null);
   const name = (seat: number) => summary?.seats.find((s) => s.seat === seat)?.player.name ?? `Seat ${seat + 1}`;
-  const others = $derived(view ? view.seats.filter((s) => s.seat !== viewer) : []);
   const mine = $derived(view && viewer !== null ? view.seats[viewer] : undefined);
 
   // The viewer's own turn: the moves it allows and, when train pieces rule out every route, why.
@@ -94,7 +93,7 @@
 {:else if !model || !view || !summary}
   <p class="notice">{session.error ?? 'Setting out…'}</p>
 {:else}
-  <div class="game" class:watching={session.spectating}>
+  <div class="game" class:watching={session.spectating} style="--aspect: {model.layout.size[0] / model.layout.size[1]}">
     <div class="status">
       <div class="say">
         <span class="prompt" class:yours={legal.length > 0}>{prompt ?? 'Game over.'}</span>
@@ -121,7 +120,7 @@
       </div>
     </div>
 
-    <div class="board-area" style="--aspect: {model.layout.size[0] / model.layout.size[1]}">
+    <div class="board-area">
       <div class="board-fit">
         <Board
           {model}
@@ -172,95 +171,72 @@
       {/if}
     </div>
 
-    {#snippet seats(list: SeatView[], board: BoardModel)}
-      {#each list as seat (seat.seat)}
-        <SeatPanel
-          model={board}
-          {seat}
-          player={summary.seats.find((s) => s.seat === seat.seat)?.player}
-          current={view.current === seat.seat && !session.over}
-          showTickets={view.viewer === null}
-          onhoverticket={(c) => (pointing = c)}
-        />
-      {/each}
-    {/snippet}
-
     {#if session.spectating}
-      <div class="seats">{@render seats(view.seats, model)}</div>
+      <div class="seats">
+        {#each view.seats as seat (seat.seat)}
+          <SeatPanel
+            {model}
+            {seat}
+            player={summary.seats.find((s) => s.seat === seat.seat)?.player}
+            current={view.current === seat.seat && !session.over}
+            onhoverticket={(c) => (pointing = c)}
+          />
+        {/each}
+      </div>
     {/if}
 
     <aside class="side">
-      {#if !session.spectating}{@render seats(others, model)}{/if}
-      <Market {model} {view} {legal} last={session.last} onact={act} />
-      {#if session.spectating && session.explanation}
-        <Reasoning
-          explanation={session.explanation.explanation}
-          entry={session.explanation.entry}
-          thinkMs={session.explanation.thinkMs}
-          {glossary}
-          playerName={name(session.explanation.entry.seat)}
-        />
-      {/if}
-      {#if !session.spectating && view.unseen}
-        <section class="panel assist">
-          <header><h3>On the table</h3></header>
-          <div class="body">
-            <div class="line" title="Every card discarded so far: spent on routes.">
-              <span class="what">Discards</span><CardChips kinds={model.cardKinds} counts={view.discard} />
-            </div>
-            <div class="line" title="Cards you cannot account for: the deck, and what the others drew blind.">
-              <span class="what">Unseen</span><CardChips kinds={model.cardKinds} counts={view.unseen} />
-            </div>
-          </div>
-        </section>
-      {/if}
-      <section class="panel log">
-        <header><h3>Log</h3></header>
-        <GameLog log={session.log} />
-      </section>
-    </aside>
-
-    {#if mine}
-      <div class="mine panel">
-        <div class="me-head">
-          <span class="seat-dot" style="background: {seatColor(mine.seat).fill}"></span>
-          <strong>{name(mine.seat)}</strong>
-          <span><b>{mine.score}</b> points</span>
-          <span
-            class="supply"
-            class:low={mine.trains <= model.endTriggerTrains}
-            title="The plastic trains you place on routes, one per space. Ending a turn with {model.endTriggerTrains} or fewer starts the final round."
-          ><b>{mine.trains}</b> of {model.trainsPerPlayer} train pieces left</span>
-          <span><b>{mine.hand_size}</b> {mine.hand_size === 1 ? 'card' : 'cards'} in hand</span>
-          <span class="muted">longest trail {mine.longest_trail}</span>
+      <!-- Two columns where there is room for them; in one, the panels go in the order below. -->
+      <div class="panels">
+        <div class="column">
+          {#if mine}
+            <section class="panel mine" aria-label="Your hand and tickets">
+              <div class="hand">
+                {#each model.cardKinds as kind, type (kind)}
+                  {#if mine.hand?.[type]}<HandCard {kind} count={mine.hand[type]} />{/if}
+                {/each}
+                {#if !mine.hand?.some((n) => n > 0)}<span class="muted">No cards yet.</span>{/if}
+              </div>
+              <TicketList {model} tickets={mine.tickets ?? []} over={session.over !== null} onpoint={(c) => (pointing = c)} />
+            </section>
+          {/if}
+          <section class="panel log" aria-label="Log"><GameLog log={session.log} /></section>
         </div>
-        <div class="hand">
-          {#each model.cardKinds as kind, type (kind)}
-            {#if (mine.hand?.[type] ?? 0) > 0}
-              <TrainCard color={kind} count={mine.hand?.[type] ?? 0} width={58} />
-            {/if}
-          {/each}
-          {#if !mine.hand?.some((n) => n > 0)}<span class="muted">No cards yet.</span>{/if}
-        </div>
-        <div class="tickets">
-          {#each mine.tickets ?? [] as t (t.ticket)}
-            {@const ticket = model.tickets[t.ticket]}
-            {#if ticket}
-              <TicketCard
-                layout={model.layout}
-                a={ticket.a}
-                b={ticket.b}
-                points={ticket.points}
-                status={t.connected ? 'done' : session.over ? 'failed' : 'open'}
-                remaining={t.remaining}
-                width={138}
-                onhover={(c) => (pointing = c)}
+        <div class="column">
+          {#if mine}
+            <SeatTable
+              {model}
+              seats={view.seats}
+              {viewer}
+              current={session.over ? null : view.current}
+              {name}
+              onpoint={(c) => (pointing = c)}
+            />
+          {/if}
+          <Market {model} {view} {legal} last={session.last} onact={act} />
+          {#if session.spectating && session.explanation}
+            <Reasoning
+              explanation={session.explanation.explanation}
+              entry={session.explanation.entry}
+              thinkMs={session.explanation.thinkMs}
+              {glossary}
+              playerName={name(session.explanation.entry.seat)}
+            />
+          {/if}
+          {#if view.unseen}
+            <section class="panel counts" aria-label="On the table">
+              <CardCounts
+                kinds={model.cardKinds}
+                rows={[
+                  { name: 'Unseen', title: 'Cards you cannot account for: the deck, and what the others drew blind.', counts: view.unseen },
+                  { name: 'Discards', title: 'Every card discarded so far: spent on routes.', counts: view.discard },
+                ]}
               />
-            {/if}
-          {/each}
+            </section>
+          {/if}
         </div>
       </div>
-    {/if}
+    </aside>
   </div>
 {/if}
 
@@ -269,20 +245,32 @@
     color: var(--paper);
     padding: 40px;
   }
+  /* The map takes all it can. In a wide window its height is what runs out, so nothing but the
+     status line shares that: every panel goes beside it, in the width its shape leaves over. */
   .game {
+    --side: 360px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 360px;
-    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, calc((100vh - 108px) * var(--aspect))) minmax(var(--side), 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     grid-template-areas:
       'status side'
-      'board side'
-      'mine side';
+      'board side';
     gap: 10px;
     padding: 10px 12px 12px;
     height: calc(100vh - 44px);
   }
+  /* In a tall one its width runs out: it takes all of that, and the panels go under it. */
+  @media (max-aspect-ratio: 21/20), (max-width: 760px) {
+    .game:not(.watching) {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, calc((100vw - 24px) / var(--aspect))) minmax(min(400px, 45vh), 1fr);
+      grid-template-areas: 'status' 'board' 'side';
+    }
+  }
   .game.watching {
-    grid-template-columns: minmax(0, 1fr) 420px;
+    --side: 420px;
+    grid-template-columns: minmax(0, 1fr) var(--side);
+    grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas:
       'status side'
       'board side'
@@ -294,9 +282,6 @@
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
     gap: 10px;
     align-items: start;
-  }
-  .watching .side :global(.reasoning) {
-    flex: 1 1 260px;
   }
   .status {
     grid-area: status;
@@ -362,74 +347,74 @@
   }
   .side {
     grid-area: side;
+    container-type: inline-size;
+    min-height: 0;
+  }
+  .panels {
     display: flex;
     flex-direction: column;
-    gap: 10px;
-    min-height: 0;
+    gap: 8px;
+    height: 100%;
     overflow-y: auto;
   }
-  .side > :global(.panel) {
+  .column {
+    display: contents;
+  }
+  .panels :global(.panel) {
     flex: none;
   }
-  .log {
-    flex: 1 1 140px !important;
-    display: flex;
-    flex-direction: column;
-    min-height: 120px;
+  .panels :global(.seats) {
+    order: 1;
   }
-  .assist .line {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    font-size: 14px;
-    padding: 2px 0;
-    cursor: help;
+  .panels .mine {
+    order: 2;
+    flex: 0 1 auto;
+    min-height: 100px;
+    padding: 8px 10px;
+    overflow-y: auto;
   }
-  .what {
-    font: 600 12px var(--caps);
-    color: var(--ink-soft);
-    width: 58px;
-    flex: none;
+  .panels :global(.market) {
+    order: 3;
   }
-  .mine {
-    grid-area: mine;
-    display: grid;
-    grid-template-columns: auto 1fr;
-    grid-template-rows: auto auto;
-    gap: 4px 18px;
-    padding: 8px 12px;
+  .panels :global(.reasoning) {
+    order: 4;
+    flex: 1 1 260px;
   }
-  .me-head {
-    grid-column: 1 / -1;
-    display: flex;
-    gap: 16px;
-    align-items: baseline;
-    font-size: 14px;
+  .panels .counts {
+    order: 5;
+    padding: 6px 10px;
   }
-  .me-head strong {
-    font: 700 16px var(--caps);
+  /* The log takes the room left over, however much there is of it to scroll through. */
+  .panels .log {
+    order: 6;
+    flex: 1 0 74px;
+    contain: size;
   }
-  .me-head b {
-    font-size: 17px;
-    /* Old-style figures draw 0 as a small o: "o of 45 train pieces". */
-    font-variant-numeric: lining-nums;
-  }
-  .supply {
-    cursor: help;
-  }
-  .supply.low b {
-    color: var(--bad);
+  @container (min-width: 600px) {
+    .panels {
+      flex-direction: row;
+    }
+    .column {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    /* Level with the log beside it, where that takes only a little stretching. */
+    .panels .counts {
+      flex: 1 0 auto;
+      max-height: 130px;
+    }
   }
   .hand {
-    display: flex;
-    gap: 6px;
-    align-items: flex-end;
+    display: grid;
+    grid-template-columns: repeat(9, minmax(0, 46px));
+    gap: 5px;
+    margin-bottom: 6px;
   }
-  .tickets {
-    display: flex;
-    gap: 8px;
-    overflow-x: auto;
-    align-items: flex-end;
+  .hand .muted {
+    grid-column: 1 / -1;
   }
   .over {
     position: absolute;

@@ -1,4 +1,11 @@
-import type { Car } from './layout';
+import type { Car, Layout } from './layout';
+
+export interface Box {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
 
 /** The two ends of a car space's long axis. */
 export function carEnds([x, y, deg]: Car, length: number): [[number, number], [number, number]] {
@@ -33,17 +40,26 @@ export function couplings(cars: Car[], length: number): [number, number, number,
   return out;
 }
 
-/** Where a plaque goes: its anchor and alignment from the layout, its size from the text. */
-export function plaqueRect(
-  label: [number, number, number, number],
-  textWidth: number,
-  size: number,
-  pad: [number, number],
-): { x: number; y: number; w: number; h: number } {
-  const [lx, ly, ax, ay] = label;
-  const w = textWidth + 2 * pad[0];
-  const h = size + 2 * pad[1];
-  return { x: lx - ax * w, y: ly - ay * h, w, h };
+/** The route-points table in its own units: a title, then a row for each length of route. */
+export const LEGEND = { w: 176, title: 32, row: 17, foot: 10 };
+
+/** Where the table goes on the board. The layout's own is too small to read on a small board,
+ * so it is drawn larger, away from the corner of the map it sits in. */
+export function legendBox(layout: Layout): (Box & { scale: number }) | null {
+  if (!layout.decor.legend) return null;
+  const [x, y, k] = layout.decor.legend;
+  const rows = Math.max(...layout.segments.map((s) => s.cars.length));
+  const tall = LEGEND.title + rows * LEGEND.row + LEGEND.foot;
+  const scale = 1.35 * k;
+  const [w, h] = [LEGEND.w * scale, tall * scale];
+  const [W, H] = layout.size;
+  return {
+    x: x < W / 2 ? x : x + LEGEND.w * k - w,
+    y: y < H / 2 ? y : y + tall * k - h,
+    w,
+    h,
+    scale,
+  };
 }
 
 /** Markers on the score track: seats sharing a square fan out instead of hiding each other. */

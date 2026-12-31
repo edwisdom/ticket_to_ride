@@ -12,7 +12,8 @@
   import { fade, type TransitionConfig } from 'svelte/transition';
   import BoardBackground from './BoardBackground.svelte';
   import type { BoardModel, Segment } from './layout';
-  import { couplings, plaqueRect, scoreMarkers } from './geometry';
+  import { couplings, scoreMarkers } from './geometry';
+  import { PLAQUE, placeLabels } from './labels';
   import { SEAT_COLORS, SWATCH, SYMBOL, seatColor } from './palette';
   import { textWidth } from './measure';
   import { plural } from '../format';
@@ -52,25 +53,22 @@
   const CW = $derived(layout.car_width);
   // Ids inside an inline SVG are document-wide, so each board gets its own.
   const id = `fg-${Math.random().toString(36).slice(2, 8)}`;
-  const font = $derived(`500 ${layout.label_size}px "Alegreya SC"`);
 
+  /** The board's width on screen, and how many board units make a pixel there. */
+  let shown = $state(0);
+  const px = $derived(shown ? W / shown : 1);
+
+  // City names are drawn at a size that can be read, whatever the board's: the smaller it is, the
+  // larger they are in board units, up to where the tracks would vanish under them.
+  const FACE = '700 100px "Alegreya SC"';
+  const lettering = $derived(Math.min(Math.max(Math.round(12.5 * px), layout.label_size), 2 * layout.label_size));
   let fontsLoaded = $state(false);
   onMount(() => {
-    document.fonts.load(font).then(() => (fontsLoaded = true));
+    document.fonts.load(FACE).then(() => (fontsLoaded = true));
   });
-  const plaques = $derived.by(() => {
+  const labels = $derived.by(() => {
     void fontsLoaded;
-    return new Map(
-      layout.cities.map((c) => [
-        c.name,
-        plaqueRect(
-          c.label,
-          textWidth(c.name, font) + c.name.length * layout.label_tracking * layout.label_size,
-          layout.label_size,
-          layout.label_pad,
-        ),
-      ]),
-    );
+    return placeLabels(layout, lettering, (line) => (textWidth(line, FACE) / 100 + line.length * layout.label_tracking) * lettering);
   });
 
   let hovered = $state<number | null>(null);
@@ -90,19 +88,20 @@
   const claimed = $derived(model.segments.filter((s) => owner[s.index] != null));
   const markers = $derived(scoreMarkers(scores, layout.track, layout.square));
 
+  /** A route's tooltip, drawn in pixels: its size on screen does not follow the board's. */
   function tip(seg: Segment) {
     const mid = seg.cars[Math.floor(seg.cars.length / 2)]!;
     const points = model.routePoints[seg.length - 1] ?? 0;
     const text = `${seg.a} – ${seg.b}`;
     const sub = `${seg.length} ${SWATCH[seg.color].label.toLowerCase()} · ${plural(points, 'point')}`;
-    const w = Math.max(textWidth(text, '600 14px "Alegreya Sans"'), textWidth(sub, '400 13px "Alegreya Sans"')) + 20;
-    const x = Math.min(Math.max(mid[0] - w / 2, layout.square + 4), W - layout.square - w - 4);
-    const y = mid[1] > H / 2 ? mid[1] - 64 : mid[1] + 18;
+    const w = Math.max(textWidth(text, '700 15px "Alegreya Sans"'), textWidth(sub, '500 14px "Alegreya Sans"')) + 20;
+    const x = Math.min(Math.max(mid[0] - (w / 2) * px, layout.square + 4), W - layout.square - w * px - 4);
+    const y = mid[1] > H / 2 ? mid[1] - 18 - 46 * px : mid[1] + 18;
     return { x, y, w, text, sub };
   }
 </script>
 
-<div class="board" style="aspect-ratio: {W} / {H}">
+<div class="board" style="aspect-ratio: {W} / {H}" bind:clientWidth={shown}>
   <BoardBackground {layout} routePoints={model.routePoints} />
   <svg class="layer" viewBox="0 0 {W} {H}" role="group" aria-label="{layout.map} board">
     <defs>
@@ -203,10 +202,16 @@
       </g>
     {/each}
     {#each layout.cities as c (c.name)}
-      {@const p = plaques.get(c.name)!}
-      <g class="plaque" class:hot={hot.has(c.name)}>
-        <rect x={p.x} y={p.y} width={p.w} height={p.h} rx="2" />
-        <text x={p.x + layout.label_pad[0]} y={p.y + layout.label_pad[1] + layout.label_size * 0.8} font-size={layout.label_size}>{c.name}</text>
+      {@const p = labels.get(c.name)!}
+      <!-- A plaque may lie over a track, which must still be there to click. -->
+      <g class="plaque" class:hot={hot.has(c.name)} pointer-events="none" font-size={lettering} text-anchor={p.align}>
+        <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={lettering * 0.15} />
+        {#each p.lines as line, i (i)}
+          {@const inset = PLAQUE.padX * lettering}
+          <text
+            x={p.align === 'start' ? p.x + inset : p.align === 'end' ? p.x + p.w - inset : p.x + p.w / 2}
+            y={p.y + (PLAQUE.padY + PLAQUE.cap + i * PLAQUE.line) * lettering}>{line}</text>
+        {/each}
       </g>
     {/each}
 
@@ -221,7 +226,7 @@
 
     {#if hoveredSeg}
       {@const t = tip(hoveredSeg)}
-      <g class="tip" pointer-events="none" transform="translate({t.x} {t.y})">
+      <g class="tip" pointer-events="none" transform="translate({t.x} {t.y}) scale({px})">
         <rect width={t.w} height="46" rx="5" />
         <text class="tip-title" x="10" y="19">{t.text}</text>
         <text class="tip-sub" x="10" y="37">{t.sub}</text>
@@ -304,7 +309,7 @@
   }
   .plaque text {
     font-family: 'Alegreya SC', serif;
-    font-weight: 500;
+    font-weight: 700;
     letter-spacing: 0.03em;
     fill: #2e1d10;
   }
@@ -319,13 +324,14 @@
   }
   .tip-title {
     font-family: 'Alegreya Sans', sans-serif;
-    font-weight: 600;
-    font-size: 14px;
+    font-weight: 700;
+    font-size: 15px;
     fill: #fbf1d8;
   }
   .tip-sub {
     font-family: 'Alegreya Sans', sans-serif;
-    font-size: 13px;
+    font-weight: 500;
+    font-size: 14px;
     fill: #e2cfa6;
   }
 </style>

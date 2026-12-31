@@ -10,14 +10,10 @@
     a: string;
     b: string;
     points: number;
-    /** done: connected; failed: the game ended without it. */
-    status?: 'open' | 'done' | 'failed';
-    /** Train pieces still needed to connect it, when known. */
-    remaining?: number | null;
     width?: number;
     onhover?: (cities: [string, string] | null) => void;
   }
-  let { layout, a, b, points, status = 'open', remaining = null, width = 180, onhover }: Props = $props();
+  let { layout, a, b, points, width = 180, onhover }: Props = $props();
 
   const uid = `ticket-${Math.random().toString(36).slice(2, 8)}`;
   const [W, H] = $derived(layout.size);
@@ -45,12 +41,10 @@
 
 <svg
   class="ticket"
-  class:done={status === 'done'}
-  class:failed={status === 'failed'}
   viewBox="0 0 170 112"
   {width}
   role="img"
-  aria-label="{a} to {b}, {points} points{status === 'done' ? ', connected' : ''}"
+  aria-label="{a} to {b}, {points} points"
   onmouseenter={() => onhover?.([a, b])}
   onmouseleave={() => onhover?.(null)}
 >
@@ -79,15 +73,6 @@
   <text class="kind" x="141" y="63" text-anchor="middle">points</text>
   <text class="cities" x="10" y="95">{a}</text>
   <text class="cities" x="10" y="107">{b}</text>
-  {#if status === 'done' || status === 'failed'}
-    <g class="stamp" transform="translate(141 93) rotate(-10)">
-      <rect x="-24" y="-9" width="48" height="18" rx="3" />
-      <text y="4.5" text-anchor="middle">{status === 'done' ? 'Done' : 'Failed'}</text>
-    </g>
-  {:else if remaining !== null}
-    <text class="remaining" x="141" y="88" text-anchor="middle">{remaining}</text>
-    <text class="kind" x="141" y="100" text-anchor="middle">pieces to go</text>
-  {/if}
 </svg>
 
 <style>
@@ -112,32 +97,5 @@
     font-weight: 700;
     font-size: 11.5px;
     fill: #2e1d10;
-  }
-  .remaining {
-    font-family: 'Alegreya Sans', sans-serif;
-    font-weight: 700;
-    font-size: 15px;
-    fill: #3b2a1a;
-  }
-  .stamp rect {
-    fill: none;
-    stroke-width: 2;
-  }
-  .stamp text {
-    font-family: 'Alegreya SC', serif;
-    font-weight: 700;
-    font-size: 12px;
-  }
-  .done .stamp rect {
-    stroke: #2f7a3a;
-  }
-  .done .stamp text {
-    fill: #2f7a3a;
-  }
-  .failed .stamp rect {
-    stroke: #a3271d;
-  }
-  .failed .stamp text {
-    fill: #a3271d;
   }
 </style>

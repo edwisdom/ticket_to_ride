@@ -27,51 +27,49 @@
   const active = $derived(legal.length > 0);
 </script>
 
-<section class="panel market">
-  <header><h3>Cards</h3><span class="muted-light">{view.deck} in the deck · {view.ticket_deck} tickets</span></header>
-  <div class="body">
-    <div class="faceup">
-      {#each view.faceup as card, slot (slot)}
-        {@const action = fromSlot(slot)}
-        {#key `${view.ply}-${slot}-${card}`}
-          <button
-            class="slot"
-            class:fresh={refilled === slot}
-            disabled={!action}
-            title={action?.label}
-            onclick={() => action && onact(action)}
-          >
-            {#if card !== null}
-              <TrainCard color={model.cardKinds[card]!} width={56} muted={active && !action} />
-            {:else}
-              <span class="empty"></span>
-            {/if}
-          </button>
-        {/key}
-      {/each}
-    </div>
-    <div class="piles">
-      <button class="pile" disabled={!fromDeck} title={fromDeck?.label} onclick={() => fromDeck && onact(fromDeck)}>
-        <CardBack kind="train" width={44} />
-        <span>Deck<br /><b>{view.deck}</b></span>
-      </button>
-      <button class="pile" disabled={!tickets} title={tickets?.label} onclick={() => tickets && onact(tickets)}>
-        <CardBack kind="ticket" width={70} />
-        <span>Tickets<br /><b>{view.ticket_deck}</b></span>
-      </button>
-    </div>
+<section class="panel market" aria-label="Cards to draw">
+  <div class="faceup">
+    {#each view.faceup as card, slot (slot)}
+      {@const action = fromSlot(slot)}
+      {#key `${view.ply}-${slot}-${card}`}
+        <button
+          class="slot"
+          class:fresh={refilled === slot}
+          disabled={!action}
+          title={action?.label}
+          onclick={() => action && onact(action)}
+        >
+          {#if card !== null}
+            <TrainCard color={model.cardKinds[card]!} width="100%" muted={active && !action} />
+          {:else}
+            <span class="empty"></span>
+          {/if}
+        </button>
+      {/key}
+    {/each}
+  </div>
+  <div class="piles">
+    <button class="pile" disabled={!fromDeck} title={fromDeck?.label} onclick={() => fromDeck && onact(fromDeck)}>
+      <CardBack kind="train" width={26} />
+      <span>Deck <b>{view.deck}</b></span>
+    </button>
+    <button class="pile" disabled={!tickets} title={tickets?.label} onclick={() => tickets && onact(tickets)}>
+      <CardBack kind="ticket" width={54} />
+      <span>Tickets <b>{view.ticket_deck}</b></span>
+    </button>
   </div>
 </section>
 
 <style>
-  .muted-light {
-    font-size: 12px;
-    color: var(--paper-deep);
+  .market {
+    padding: 6px 10px;
   }
   .faceup {
-    display: flex;
-    gap: 6px;
-    justify-content: space-between;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(50px, 1fr));
+    gap: 4px;
+    max-width: 420px;
+    margin: 0 auto;
   }
   .slot,
   .pile {
@@ -102,27 +100,25 @@
   }
   .empty {
     display: block;
-    width: 56px;
+    width: 100%;
     aspect-ratio: 100 / 140;
     border: 2px dashed var(--paper-line);
     border-radius: 6px;
   }
   .piles {
     display: flex;
-    gap: 14px;
-    margin-top: 8px;
-    align-items: center;
+    justify-content: space-evenly;
+    margin-top: 4px;
   }
   .pile {
-    display: flex;
-    align-items: center;
     gap: 8px;
-    font: 600 13px var(--caps);
-    text-align: left;
+    padding: 2px 8px;
+    font: 600 14px var(--caps);
     color: var(--ink-soft);
   }
   .pile b {
     font: 700 17px var(--sans);
+    font-variant-numeric: lining-nums;
     color: var(--ink);
   }
 </style>
