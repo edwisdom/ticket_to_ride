@@ -13,8 +13,8 @@ either side is down to 30 trains, and from then on:
    more than 2.5 standard errors.
 
 With the tickets dealt evenly it scored 0.66 against the same network that does not look ahead,
-and gained nothing against H6. With the guess it scores 0.72 against itself dealt evenly, and 0.94
-against H6, up from 0.87 (docs/WORKLOG.md, 2026-12-30 and 2026-12-31).
+and gained next to nothing against H6. With the guess it scores 0.72 against itself dealt evenly,
+and 0.94 against H6, up from 0.89 (docs/WORKLOG.md, 2026-12-30 and 2026-12-31).
 
 **A decision depends on what its seat has seen, the game's id, the seat and the turn, and on
 nothing else.** The redeals come from a stream named by those, and the guess from another,

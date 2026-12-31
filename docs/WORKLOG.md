@@ -5,6 +5,189 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-31 — The agent guesses the other side's tickets, and learns for a second night
+
+Look-ahead used to imagine random tickets for the other side. It now guesses them from the track that
+side has laid. With the guess the agent beats itself without it 0.715 [0.689, 0.740] over 1,000 games.
+Against H6, which nothing in the guess was fitted on, it scores 0.938 [0.915, 0.960] over 400 games, and 0.885 without
+the guess.
+
+A second night of self-play made a network that beats the first night's 0.637 [0.631, 0.643] over 20,000 games. With
+the guess it is the new agent, and it beats the one of 30 December 0.738 [0.712, 0.763] over 1,000 games.
+
+### The guess (`rl/guess.py`)
+
+For every hand of tickets the other side may hold (about 350 hands of two, 2,900 of three), it says how
+likely that hand is. The redeals behind each look are drawn from that. It asks two who know different
+things:
+
+- **Our own network, by Bayes' rule.** If it had held this hand, how likely would it have been to keep
+  it at the start, and then to make every claim the other side made? Nothing else says as much about how
+  our network plays.
+- **A small network that knows what track says of tickets** (`rl/ticket_net.py`: 6,266 numbers, 30 kB in
+  `data/tickets.pt`). It looks at what each ticket would still cost, and at how far out of the ticket's
+  way each claim was. It can't tell one ticket from another, so it can't learn who likes which.
+  `tools/fit_tickets.py` plays the games it learns from, and none of them is H6's.
+- **The better our network explains the other side's play, the more its answer counts.** After a few
+  claims the guess is nearly all one or nearly all the other.
+
+A twentieth of even odds is mixed in, for what both get wrong. The guess is handed a `Record`, which holds
+what its seat has seen of the game and nothing else.
+
+### What each guess is worth
+
+How much likelier than by even odds each guess finds the hand the other side really holds: 200 new games of each
+kind, with the new network, from 30 trains on. These are logarithms: +1 is 2.7 times as likely, +2.4 is 11 times,
++3.7 is 40 times, and below 0 is worse than not guessing.
+
+| hands of | wasted trains alone | our network | the small network | both, as built |
+| --- | --- | --- | --- | --- |
+| our network | +0.60 | +3.74 | +1.69 | **+3.73 ± 0.07** |
+| our network, made to keep three tickets | +0.38 | +4.14 | +1.36 | **+4.07 ± 0.12** |
+| our network, made to draw more later | +0.38 | +0.15 | +1.40 | **+1.48 ± 0.10** |
+| H3 | +2.24 | −0.02 | +3.68 | **+3.68 ± 0.15** |
+| H5 | +2.68 | −0.06 | +4.52 | **+4.52 ± 0.11** |
+| H6, never fitted on | +1.37 | −0.51 | +2.40 | **+2.40 ± 0.15** |
+| the rusher, never fitted on | −0.80 | −1.92 | −0.57 | **−0.68 ± 0.09** |
+
+- **Our network is by far the best on its own hands, and no use on other bots'.** H6 never plays what our network
+  would have played with its tickets, so the hand it really holds looks impossible. Even of the first night's
+  network, the second night's can tell little this way: +1.3, where the first told +3.5 of itself.
+- **The small network works for players it never saw, as long as they lay track for their tickets.** The
+  rusher hardly makes any, and there it is worse than even odds.
+- **A network of 876,000 numbers, which sees the whole board,** did better on the players it was
+  fitted on and worse on H6. It was dropped. In a match it scored 0.635 where Bayes' rule alone scored
+  0.725, on the same 100 decks.
+- **No hard rules.** "A finished ticket is a held ticket" is not in it: every hand keeps some chance.
+
+**It works on people.** The 14 recorded games by people were scored once, after everything was settled. At two positions
+a game with 30 trains or fewer, the guess gives the hand a person really held 15 times the chance that even odds do
+(+2.74 [+2.07, +3.51]), and it beats even odds in all 14 games. Over all 342 late decisions of the bots in those games it
+gains +3.50, and in the median one the real hand is 6th on its list. All of this is the small network's work. Wasted
+trains alone gain +1.72, and Bayes' rule with our own network nothing (−0.16 [−0.89, +0.56]).
+
+**The forecast is nearly right now.** How often the network's own move wins its playouts, at 1,395 late
+positions of 160 new games against itself, which the side to move really won 0.502 of the time:
+
+| the other side's tickets | forecast | squared error |
+| --- | --- | --- |
+| dealt evenly, as before | 0.846 | 0.335 |
+| from the small network alone | 0.590 | 0.166 |
+| from the guess | 0.569 | 0.129 |
+| the real ones | 0.552 | 0.121 |
+
+The guess takes away 96% of the error that knowing the tickets takes away.
+
+### Games
+
+USA, two players, every deck from both seats. Intervals are over decks.
+
+| | first deck | games | score | margin |
+| --- | --- | --- | --- | --- |
+| look-ahead with the guess v without | 5,600,000,000 | 1,000 | **0.715 [0.689, 0.740]** | +4.8 |
+| look-ahead told the real tickets v without | 5,600,000,000 | 300 | 0.803 [0.760, 0.847] | +5.6 |
+| look-ahead with the guess v H6 | 5,700,000,000 and 5,660,000,000 | 400 | **0.938 [0.915, 0.960]** | |
+| look-ahead without it v H6 | the same | 400 | 0.885 [0.853, 0.915] | |
+| the plain network v H6 | the same | 400 | 0.873 [0.840, 0.905] | |
+| look-ahead with the guess v the rusher | 5,720,000,000 | 200 | 0.980 [0.960, 0.995] | +44.7 |
+| look-ahead without it v the rusher | 5,720,000,000 | 200 | 0.995 [0.985, 1.000] | +43.8 |
+| the new agent v the one of 30 December | 5,900,000,000 | 1,000 | **0.738 [0.712, 0.763]** | +6.6 |
+| the new agent v H6 | 5,700,000,000 and 5,660,000,000 | 400 | **0.940 [0.917, 0.963]** | |
+| the new agent v the first night's network with the guess | 5,910,000,000 | 500 | 0.596 [0.554, 0.636] | +4.3 |
+
+The first seven rows are the first night's network. The new agent is the second night's, with the guess.
+
+- **Against H6 the guess is worth 5 points** (+0.052 [+0.022, +0.085], deck by deck). Look-ahead without it was worth one
+  at most (+0.013 [−0.005, +0.033]). The first 300 games alone had said 7. The next 100 said none.
+- **A wrong guess costs little.** The rusher's tickets have hardly anything to do with its track, so the guess misreads
+  it. The agent still wins 98 games of 100, and by as much as before.
+
+**It blocks more.** Counted over 100 games in each cell. A block is a claim that leaves an open ticket of the other side at
+least two trains longer.
+
+| | blocks a game, against the plain network | against H6 | tickets made against H6, of two |
+| --- | --- | --- | --- |
+| the plain network | 0.28 | 0.31 | 1.16 |
+| look-ahead, 30 December | 0.34 | 0.29 | 1.24 |
+| the same with the guess | 0.63 | 0.40 | 1.27 |
+| the new agent | 0.49 | **0.46** | **1.47** |
+
+The 0.63 is against the one player whose play the guess knows exactly. Against a stranger it blocks about half as often again
+as before, and H6 misses no more tickets for it.
+
+### The second night
+
+`self-play-night.pt` played itself for another 6.9 hours, 1.59 billion decisions, with three changes to `ttr train`:
+
+- **The value that judges moves sees both hands** (`critic`), in training only. It adds to the policy network's
+  own value, starts at nothing, and learned alone for the first 10 million decisions.
+- **The bonus for variety and the learning rate went back up and faded over the whole night:** the bonus from 0.025 to
+  0.005 by equal ratios (last night's ended at 0.01), the learning rate from 1e-4 to 2e-5. Both follow the clock, so a
+  slow night still ends where it should.
+- **What plays is an average** of the learner's weights over about the last 500 updates (`average`).
+
+`train/explained_variance` in the metrics now speaks of the value with both hands in view.
+
+The new network, `self-play-second-night.pt`, scores **0.637 [0.631, 0.643]** against `self-play-night.pt` over 20,000
+fresh games, both plain. The bar was 0.55.
+
+- **It was chosen by matches.** The last four checkpoints and seven averages of 2 to 16 of them scored 0.628 to 0.643. The
+  last one won or drew every direct match of 40,000 games against its closest rivals. Averaging checkpoints on top of
+  the running average added nothing.
+- **It was still improving when it stopped.** It scored 0.51 after 74 million decisions, 0.58 after 500 million, 0.62 after
+  a billion and 0.64 after 1.6 billion (4,000 games each). In the last two hours it still gained 1.1 ± 0.3 points an hour,
+  as in the two before, though the learning rate had faded to a fifth. So there is more to get from training on.
+- **It got better against everyone, most of all against other networks.** Both networks, plain, on the same 10,000 fresh
+  decks against each opponent:
+
+| against | the first night's | the second night's | Elo | winning margin |
+| --- | --- | --- | --- | --- |
+| the first night's network | 0.500 | 0.641 | +101 [+96, +106] | +7.1 |
+| the rusher | 0.949 | 0.965 | +67 [+52, +84] | +5.5 |
+| H6 | 0.864 | 0.879 | +23 [+13, +33] | +1.8 |
+| H5 | 0.928 | 0.930 | +6 [−7, +18] | +2.3 |
+| H4 | 0.931 | 0.933 | +4 [−8, +17] | +2.5 |
+| H3 | 0.946 | 0.948 | +6 [−9, +19] | +3.2 |
+
+  Every gain in margin is clear, with intervals of about ±0.6 at the widest. **So against H3 to H5 the win rate no
+  longer shows progress.** Even the full agent, on the same 100 decks, scores 0.975 against H3 where its plain network
+  scores 0.970. H6 still tells players apart: with look-ahead and the guess both networks get 0.94 against it.
+
+### What didn't help
+
+- **Looking earlier and longer.** From 36 trains, on 200 redeals and with a lower bar for leaving the
+  network's move: 0.525 [0.460, 0.585] over 200 games, at twice the time a look. The numbers stay.
+- **Fitting the small network again on the new network's games.** Done and compared on 300 new games of each kind:
+  within 0.13 of the present one everywhere, better on some hands and worse on others. The present file stays. The other
+  half of the guess needs no fitting, because it asks whichever network plays.
+
+**The cards are the next thing to guess.** They are still dealt evenly. With the tickets dealt evenly too, knowing the
+real cards takes the forecast's error only from 0.313 to 0.297. With the real tickets known, it halves it, from 0.116 to
+0.054 (120 games).
+
+### Checked
+
+- **Nobody found a leak.** A separate reviewer tried to prove one. In 72 pairs of games that differ only in
+  what the seat cannot see, the guess was the same to the last bit, and so was the whole look in the 28 pairs
+  where that was compared. Of a player who moves at random, whose tickets have nothing to do with its
+  play, an honest guess finds the real hand half-way down its list on average: it was at 0.504 ± 0.005 over
+  4,011 games. And the guess forecasts no better than the real tickets do.
+- **The same question gets the same answer,** on fast and slow cores, with one thread or eight, and through a
+  real server that was stopped in the middle of a game and started again.
+- **A look takes 0.19 s as a rule and 0.66 s at worst** on a quiet laptop (245 looks), of which the guess is 0.04 s
+  as a rule. With training and a match running beside it the slowest took 2.0 s.
+- **The review also cut 100 lines, and one cut was wrong:** a redeal must say how many moves have been made,
+  because the page shows it. The full test run caught that.
+- **All 14 games recorded with people open for review on this build,** with every move as it was (on copies of the
+  databases).
+
+**Files.** The new agent is `runs/champions/self-play-second-night.pt` in the worktree `eager-driscoll-1a583f`, played as
+`look:` and its path. The training run, the matches, the recorded games, the notes and every script are in `runs/` of the
+worktree `guess-tickets-f1ac33`: `20261231-020434-selfplay-second-night-92358067c2-dirty` and
+`2026-12-31-ticket-guessing`. `runs/` is git-ignored, so copy it out before a cleanup.
+
+---
+
 ## 2026-12-31 — The small ticket maps are back, and a server builds its own page
 
 **The tickets you hold show their small map again.** The bigger map had turned them into lines of text.
