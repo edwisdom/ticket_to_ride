@@ -11,9 +11,9 @@ makes every rebuild a replay check: a bot whose code changed mid-game is reporte
 (`replay_mismatch`), never papered over. So a restart, or one day a second server, loses
 nothing and changes nothing.
 
-Bots think in a worker thread, on a clone of the position, so a slow agent (Phase 5's
-search) never blocks the event loop; moves stream to the client as they are made, and the
-client paces the animation.
+Bots think in a worker thread, on a clone of the position, and a rebuild, which asks them for
+every past move, runs in one too. So a slow agent (one that looks ahead) never blocks the
+event loop; moves stream to the client as they are made, and the client paces the animation.
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import contextlib
 import logging
 import secrets
 import time
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -197,6 +198,8 @@ class GameService:
         self.seed = seed
         self.choose_seat = choose_seat
         self._live: dict[str, LiveGame] = {}
+        #: Held while a game is rebuilt, so two connections cannot both rebuild it.
+        self._rebuilding: defaultdict[str, asyncio.Lock] = defaultdict(asyncio.Lock)
         self._reviews: dict[str, p.Review] = {}
 
     async def close(self) -> None:
@@ -273,10 +276,12 @@ class GameService:
         turn it is -- a game left on a bot's move by a restart carries on."""
         live = self._live.get(game_id)
         if live is None:
-            # No await between the lookup and the insert, so two connections cannot both
-            # rebuild the same game.
-            live = self._rebuild(game_id)
-            self._live[game_id] = live
+            async with self._rebuilding[game_id]:
+                live = self._live.get(game_id)
+                if live is not None:
+                    return live
+                live = await anyio.to_thread.run_sync(self._rebuild, game_id)
+                self._live[game_id] = live
             if live.row.mode == "play":
                 async with live.lock:
                     await self._advance(live)
