@@ -16,6 +16,7 @@
   import GameLog from '../game/GameLog.svelte';
   import Market from '../game/Market.svelte';
   import PaymentPicker from '../game/PaymentPicker.svelte';
+  import Points from '../game/Points.svelte';
   import Reasoning from '../game/Reasoning.svelte';
   import ScoreSheet from '../game/ScoreSheet.svelte';
   import SeatPanel from '../game/SeatPanel.svelte';
@@ -179,6 +180,7 @@
           {seat}
           player={summary.seats.find((s) => s.seat === seat.seat)?.player}
           current={view.current === seat.seat && !session.over}
+          final={session.over?.scores[seat.seat]}
           showTickets={view.viewer === null}
           onhoverticket={(c) => (pointing = c)}
         />
@@ -225,7 +227,7 @@
         <div class="me-head">
           <span class="seat-dot" style="background: {seatColor(mine.seat).fill}"></span>
           <strong>{name(mine.seat)}</strong>
-          <span><b>{mine.score}</b> points</span>
+          <Points {model} seat={mine} final={session.over?.scores[mine.seat]} />
           <span
             class="supply"
             class:low={mine.trains <= model.endTriggerTrains}
@@ -402,7 +404,8 @@
   .me-head {
     grid-column: 1 / -1;
     display: flex;
-    gap: 16px;
+    flex-wrap: wrap;
+    gap: 2px 16px;
     align-items: baseline;
     font-size: 14px;
   }
