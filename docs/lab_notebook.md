@@ -428,9 +428,9 @@ isn't in any of these databases, only in the worklog.
 | [Yang et al.](https://doaj.org/article/1e3bf9b267ca45548ba722a2f549166c) (2023) | PPO on a reduced Ticket to Ride. Judged weak evidence in July. | In July; not reread |
 
 DeepTTR calls itself superhuman. Its evidence is that its author loses to it almost every time. We found no
-recorded games against rated people, for it or for any other Ticket to Ride program. Every claim above from
-December 31 was checked at its source by a second reader; the details are in the folder
-`2026-12-31-ticket-guessing`.
+recorded games against rated people, for it or for any other Ticket to Ride program. The December 31 rows
+come from the sources themselves, and most were read there twice. PerfectDou's and SPARTA's numbers were
+read once. The details are in the folder `2026-12-31-ticket-guessing`.
 
 ## Open questions
 
