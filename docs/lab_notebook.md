@@ -41,7 +41,7 @@ Ride (US map) over enough games to be sure.
 | Dec 30 | A friend of Edwin's plays it too | They lose two of three, the first by a slip on the last turn |
 | Dec 30 | Look-ahead becomes an agent people can play, and the web client gets a bigger map | 66% against the plain agent over 340 games. Its win rates turn out far too rosy |
 | Dec 31 | Research into guessing hidden information | Superhuman Stratego was built the way we are going. A rival Ticket to Ride program turns up |
-| Dec 31 | The agent guesses its opponent's tickets | 71.5% against itself without the guess, but only 4 points in 100 more against players it doesn't know |
+| Dec 31 | The agent guesses its opponent's tickets | 71.5% against itself without the guess. Against DeepTTR's network it turns 43% into 59% |
 | Dec 31 | A second night of self-play | Beats the first night's network 64% of the time, over 20,000 games |
 | Dec 31 | First games against another program | DeepTTR's network beats our newest one in 61.5% of games. Our full agent, looking ahead, beats that network in 59.2% |
 
@@ -127,10 +127,9 @@ guess describes the player it was learned from, and people aren't our network. *
 guess was best. Bayes' rule with our own network reads our network well and nobody else. A tiny network that
 only knows what track says of tickets reads strangers, people included. The agent uses both, and leans on
 the first only while the opponent plays as our network would. It wins 71.5% against itself without the
-guess, over 1,000 games. That flatters it, because its playouts know exactly how its own network answers.
-Against two players it doesn't know that go for their tickets, H6 and an early version of the first night's
-network, the guess adds 4.2 ± 2.1 points over 900 games. Against two that ignore tickets it adds nothing, and
-costs nothing we could measure.
+guess, over 1,000 games. Against players it doesn't know that go for their tickets, it is worth about two thirds of
+that on a rating scale (see "The rival that plays its tickets"). Against two that ignore tickets it adds nothing,
+and costs nothing we could measure.
 
 **Continue the night's agent instead of starting again** (Dec 31). A new run of the same length would
 mostly buy back what we have. *Cost:* we still can't say how much of the first night was luck. *How it turned
@@ -210,8 +209,11 @@ beating it would prove less once we had trained on it.
   in three against itself. Against H6, whose habits it guesses wrong, we saw no gain.
 - **Knowing the other side's tickets would be worth more still:** 85% instead of 58%, with the
   same look-ahead. In October, bots told the tickets gained about 10 Elo from blocking with them.
-- **A match against its own copy flattered the guess.** It was worth 21 points in 100 there and 4 against
-  players it doesn't know. We led with the 21 all morning.
+- **We misjudged the ticket guess twice in one morning.** First we led with what it gains against its own
+  copy, 21 points in 100. Then we tried it on H6 and an early version of the first night's network, and called
+  it worth 4. But both of those already lost nine games in ten, which left no room for more. Against
+  DeepTTR, where games are close, it gains 16. A change should be tested where games are close, or measured in
+  rating points.
 - **Its look-ahead is far too optimistic.** At 538 late positions, from games that split evenly, it
   gave the side to move 83%. Told the other side's real tickets, it said 54%. Tickets dealt at random
   seldom fit the track that side has built, so it looks worse off than it is. Comparing moves still
@@ -403,9 +405,23 @@ points on average. But handing our network the better tickets makes it worse, be
 
 **Looking ahead turns the result round.** The full agent guesses tickets and looks ahead from 30 trains on. Against
 the same DeepTTR network it wins 59.2% ± 4.2% of 500 games, where our plain network wins 37.4% on those deals: a
-gain of 21.8 ± 4.4 points. It does this without playing its own tickets better. It still never draws extra ones.
+gain of 21.8 ± 4.4 points. Most of that is the guess. Looking ahead without it, the same agent wins 43.4%: looking
+ahead adds 6.0 ± 3.1 points, and the guess another 15.8 ± 4.7. It gives DeepTTR's real tickets about 10 times the
+chance that even odds would.
+
+It does this without playing its own tickets better. It still never draws extra ones.
 But its claims get in the way of an open DeepTTR ticket 0.8 times a game instead of 0.4, and DeepTTR misses 0.60
-tickets a game instead of 0.35. Its tickets then bring it 24 points instead of 33.
+tickets a game instead of 0.35. Its tickets then bring it 24 points instead of 33. Without the guess the agent
+leaves its network's move 0.7 times a game instead of 2.2, and blocks hardly more than the network alone (0.5).
+
+*What the guess is worth, against each opponent that goes for its tickets:*
+
+| Looking ahead, against | Without the guess | With it | In Elo | Games |
+|---|---|---|---|---|
+| Its own copy | 50% | 71.5% | +160 [138, 182] | 1,000 |
+| DeepTTR's network | 43.4% | 59.2% | +111 [78, 145] | 500 |
+| H6 | 88.5% | 93.8% | +116 [49, 193] | 400 |
+| An early version of the first night's network | 90.2% | 93.5% | +78 [14, 151] | 500 |
 
 *It isn't a fair match yet.* DeepTTR can look ahead too, and here it didn't. A look takes its large network about 10
 seconds on this laptop, so 100 games would need about 14 hours. Its author doesn't say what look-ahead adds. In

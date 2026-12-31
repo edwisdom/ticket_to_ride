@@ -10,7 +10,9 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 Look-ahead used to imagine random tickets for the other side. It now guesses them from the track that
 side has laid. With the guess the agent beats itself without it 0.715 [0.689, 0.740] over 1,000 games. That
 flatters it, because its playouts know exactly how its own network answers. Against two strangers that go for
-their tickets, H6 and a snapshot of the first night, the guess is worth 4 points in 100 [2, 6] over 900 games.
+their tickets, H6 and a snapshot of the first night, the guess is worth 4 points in 100 [2, 6] over 900 games. Both
+already lost nine games in ten, though. Against DeepTTR's network, where games are close, it is worth 16
+(0.434 to 0.592 over 500 games; [lab_notebook.md](lab_notebook.md), "The rival that plays its tickets").
 
 A second night of self-play made a network that beats the first night's 0.637 [0.631, 0.643] over 20,000 games. With
 the guess it is the new agent, and it beats the one of 30 December 0.738 [0.712, 0.763] over 1,000 games.
