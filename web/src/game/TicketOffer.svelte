@@ -2,19 +2,21 @@
   A ticket keep: the offer, which to keep, and the legal keep that matches the choice. The
   server lists every subset it allows, so the minimum is its rule, not ours.
 
-  Tickets are judged against the board, so the box stays off it. It is as wide as the side
-  column and opens over the end of that column; its header drags it anywhere in the window.
+  Tickets are judged against the map, so the box opens where it hides the least of it, wherever
+  the page has put the map. Its header drags it anywhere in the window.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
   import type { KeepAction } from '../api/protocol';
   import type { BoardModel } from '../board/layout';
   import TicketCard from '../cards/TicketCard.svelte';
-  import { EDGE, place, rememberSpot, storedSpot } from './placement';
+  import { EDGE, openAt, place, rememberSpot, storedSpot } from './placement';
 
   interface Props {
     /** The game's id: where the player puts the box holds for the game's later offers. */
     game: string;
+    /** The map on screen, for the box to keep off. */
+    map: () => Element | null;
     model: BoardModel;
     offer: number[];
     keeps: KeepAction[];
@@ -22,7 +24,7 @@
     onkeep: (action: KeepAction) => void;
     onhoverticket: (cities: [string, string] | null) => void;
   }
-  let { game, model, offer, keeps, opening, onkeep, onhoverticket }: Props = $props();
+  let { game, map, model, offer, keeps, opening, onkeep, onhoverticket }: Props = $props();
 
   let chosen = $state<number[]>([]);
   const fewest = $derived(Math.min(...keeps.map((k) => k.count)));
@@ -35,7 +37,9 @@
   let put = $state(storedSpot(untrack(() => game)));
   const box = $state({ w: 0, h: 0 });
   const room = $state({ w: 0, h: 0 });
-  const spot = $derived(place(put, box, room));
+  /** Until they do, it keeps off the map, which is measured as the box opens and again whenever the
+   * window or the box changes size. */
+  const spot = $derived(put ? place(put, box, room) : openAt(map()?.getBoundingClientRect(), box, room));
 
   /** The pointer dragging the box, and where on the box it holds it. */
   let held: { id: number; x: number; y: number } | null = null;
@@ -91,7 +95,7 @@
       {@const t = model.tickets[id]}
       {#if t}
         <button class="pick" class:on={chosen.includes(i)} onclick={() => toggle(i)} aria-pressed={chosen.includes(i)}>
-          <TicketCard layout={model.layout} a={t.a} b={t.b} points={t.points} width={156} onhover={onhoverticket} />
+          <TicketCard layout={model.layout} a={t.a} b={t.b} points={t.points} onhover={onhoverticket} />
           <span class="tick">{chosen.includes(i) ? 'Keep' : 'Return'}</span>
         </button>
       {/if}
@@ -111,7 +115,7 @@
     z-index: 5;
     display: flex;
     flex-direction: column;
-    width: var(--side);
+    width: 360px;
     max-width: calc(100% - 2 * var(--edge));
     max-height: calc(100% - 2 * var(--edge));
     /* The ring marks it as the thing to answer. The shadow ends short of the map. */
@@ -142,18 +146,21 @@
     font-size: 13px;
     color: var(--paper-deep);
   }
-  /* Two tickets to a row, the buttons in the place of a fourth; one to a row in a window too
-     narrow for that. What does not fit scrolls: nothing here is ever cut off. */
+  /* Two tickets to a row, the buttons in the place of a fourth. The tickets shrink with a narrow
+     window, so that the box does not grow tall and reach the map; only a very narrow one gets a
+     ticket to a row. What does not fit scrolls: nothing here is ever cut off. */
   .offer .body {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+    justify-items: center;
     gap: 6px;
     padding: 8px;
     overflow-y: auto;
   }
   .pick {
     position: relative;
+    width: 100%;
+    max-width: 168px;
     padding: 4px;
     background: transparent;
     border: 2px solid transparent;
@@ -168,20 +175,26 @@
     background: rgb(47 122 58 / 0.12);
     color: var(--good);
   }
+  .pick :global(.ticket) {
+    width: 100%;
+  }
   /* In the ticket's empty corner, under its points. */
   .tick {
     position: absolute;
-    left: 133px;
-    bottom: 21px;
+    left: 81%;
+    bottom: 19%;
     transform: translateX(-50%);
     font: 700 12.5px var(--caps);
   }
   .actions {
-    flex: 1 1 140px;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: 8px;
+  }
+  /* After two tickets the buttons have a row to themselves. */
+  .actions:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 </style>

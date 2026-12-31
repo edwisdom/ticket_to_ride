@@ -120,6 +120,21 @@
         {/each}
       </div>
     </div>
+    <!-- It floats in the window, so the grid holds no place for it. -->
+    {#if keeps.length && view.offer}
+      {#key view.ply}
+        <TicketOffer
+          game={id}
+          map={() => document.querySelector('.board-fit')}
+          {model}
+          offer={view.offer}
+          {keeps}
+          opening={view.phase === 'initial_tickets'}
+          onkeep={act}
+          onhoverticket={(c) => (pointing = c)}
+        />
+      {/key}
+    {/if}
 
     <div class="board-area" style="--aspect: {model.layout.size[0] / model.layout.size[1]}">
       <div class="board-fit">
@@ -159,20 +174,6 @@
         </div>
       {/if}
     </div>
-
-    {#if keeps.length && view.offer}
-      {#key view.ply}
-        <TicketOffer
-          game={id}
-          {model}
-          offer={view.offer}
-          {keeps}
-          opening={view.phase === 'initial_tickets'}
-          onkeep={act}
-          onhoverticket={(c) => (pointing = c)}
-        />
-      {/key}
-    {/if}
 
     {#snippet seats(list: SeatView[], board: BoardModel)}
       {#each list as seat (seat.seat)}
@@ -272,10 +273,8 @@
     padding: 40px;
   }
   .game {
-    /* The side column's width, and the ticket box's: that is how it opens clear of the map. */
-    --side: 360px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) var(--side);
+    grid-template-columns: minmax(0, 1fr) 360px;
     grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas:
       'status side'
@@ -286,7 +285,7 @@
     height: calc(100vh - 44px);
   }
   .game.watching {
-    --side: 420px;
+    grid-template-columns: minmax(0, 1fr) 420px;
     grid-template-areas:
       'status side'
       'board side'
