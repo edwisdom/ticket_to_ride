@@ -3,10 +3,11 @@
   pieces left, its longest trail, its hand and its tickets.
 -->
 <script lang="ts">
-  import type { Player, SeatView } from '../api/protocol';
+  import type { Player, Score, SeatView } from '../api/protocol';
   import type { BoardModel } from '../board/layout';
   import { seatColor } from '../board/palette';
   import CardChips from '../cards/CardChips.svelte';
+  import Points from './Points.svelte';
   import TicketList from './TicketList.svelte';
 
   interface Props {
@@ -17,9 +18,11 @@
     current?: boolean;
     /** The viewer's own seat. */
     mine?: boolean;
+    /** Its final score, once the game is over. */
+    final?: Score;
     onhoverticket?: (cities: [string, string] | null) => void;
   }
-  let { model, seat, player, current = false, mine = false, onhoverticket }: Props = $props();
+  let { model, seat, player, current = false, mine = false, final, onhoverticket }: Props = $props();
 
   const color = $derived(seatColor(seat.seat));
 </script>
@@ -33,8 +36,8 @@
     {#if current}<span class="turn">to move</span>{/if}
   </header>
   <div class="body">
+    <Points {model} {seat} {final} />
     <dl class="stats">
-      <div><dt>Points</dt><dd>{seat.score}</dd></div>
       <div
         class="supply"
         class:low={seat.trains <= model.endTriggerTrains}
@@ -81,7 +84,7 @@
   }
   .stats {
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     margin: 0 0 2px;
     text-align: center;
   }

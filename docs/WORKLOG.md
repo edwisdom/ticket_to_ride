@@ -181,6 +181,33 @@ hidden, and 667 × 375, with 80%: that layout leaves the map only 130 px wide th
 
 ---
 
+## 2026-12-30 — The points on screen include completed tickets
+
+A player's own panel showed only the points for laying trains, so completing a ticket changed
+nothing and the number was wrong. It now shows the real total and what it is made of:
+"16 points = trains 8 + tickets 8 (unfinished would cost 34)".
+
+- **Nothing is settled early.** Unfinished tickets cost points, and the longest-route bonus is
+  awarded, only at the end. Until then the cost stands apart in brackets. At the end both join the
+  sum, and the total is the score sheet's.
+- **The bot's points are called "train points".** Its tickets stay hidden during play, and a bare
+  "45 points" would be compared with the player's full total. The score sheet's "Routes" column has
+  the same name now.
+- **The message format is the same.** The server already sent each of the player's own tickets with
+  the engine's word on whether it is connected, so the client only adds up
+  (`web/src/game/points.ts`). The engine works out those flags and the final score separately, so a
+  test compares them at every move of 40 games. It also checks that the bot's points never include
+  a ticket.
+
+Checked by playing two whole games against H3 in a browser. A claim that completed one ticket took
+the line from 6 points to 16, and one that completed three took it from 49 to 95. The first game
+ended with two tickets unfinished, at 65 + 29 − 20 + 10 = 84, as on the score sheet. Watching two
+bots and reviewing a game show the same line for both seats.
+
+The track around the map still counts train points only, as on the real board.
+
+---
+
 ## 2026-12-30 — The first games against a person, and a test of look-ahead
 
 Edwin played the night's agent twice and each won once. The game the agent won turned on a gap in

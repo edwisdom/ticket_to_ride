@@ -184,6 +184,7 @@
             {seat}
             player={summary.seats.find((s) => s.seat === seat.seat)?.player}
             current={view.current === seat.seat && !session.over}
+            final={session.over?.scores[seat.seat]}
             onhoverticket={(c) => (pointing = c)}
           />
         {/each}
@@ -215,6 +216,7 @@
               {viewer}
               current={session.over ? null : view.current}
               {name}
+              finals={session.over?.scores}
               onpoint={(c) => (pointing = c)}
             />
           {/if}

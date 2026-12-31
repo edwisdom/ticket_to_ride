@@ -4,10 +4,11 @@
   not yet spent); at the end, when hands are laid open, all of it, and its tickets.
 -->
 <script lang="ts">
-  import type { SeatView } from '../api/protocol';
+  import type { Score, SeatView } from '../api/protocol';
   import type { BoardModel } from '../board/layout';
   import { seatColor } from '../board/palette';
   import CardChips from '../cards/CardChips.svelte';
+  import Points from './Points.svelte';
   import TicketList from './TicketList.svelte';
 
   interface Props {
@@ -18,9 +19,11 @@
     /** Whose turn it is; null when the game is over. */
     current: number | null;
     name: (seat: number) => string;
+    /** The score sheet's lines, once the game is over. */
+    finals?: Score[];
     onpoint?: (cities: [string, string] | null) => void;
   }
-  let { model, seats, viewer, current, name, onpoint }: Props = $props();
+  let { model, seats, viewer, current, name, finals, onpoint }: Props = $props();
 
   const ordered = $derived([...seats.filter((s) => s.seat !== viewer), ...seats.filter((s) => s.seat === viewer)]);
   const sum = (counts: number[]) => counts.reduce((a, b) => a + b, 0);
@@ -31,7 +34,7 @@
     <thead>
       <tr>
         <td></td>
-        <th>Points</th>
+        <th>Train points</th>
         <th title="The plastic trains placed on routes, one per space. Not cards. Ending a turn with {model.endTriggerTrains} or fewer starts the final round.">Train pieces</th>
         <th title="Train cards in hand.">Cards</th>
         <th>Tickets</th>
@@ -50,6 +53,9 @@
           <td>{s.ticket_count}</td>
           <td>{s.longest_trail}</td>
         </tr>
+        {#if s.tickets}
+          <tr><td class="more" colspan="6"><Points {model} seat={s} final={finals?.[s.seat]} /></td></tr>
+        {/if}
         {#if s.seat !== viewer}
           {@const seen = s.hand ?? s.known}
           {@const n = sum(seen)}

@@ -32,7 +32,7 @@
     <thead>
       <tr>
         <th></th>
-        <th class="num">Routes</th>
+        <th class="num">Train points</th>
         <th class="num">Tickets</th>
         <th class="num">Ticket points</th>
         <th class="num">Longest</th>
