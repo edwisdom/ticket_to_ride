@@ -1,5 +1,5 @@
 <!--
-  The seats side by side, as everyone sees them: points, train pieces left, cards, tickets and
+  The seats side by side, as everyone sees them: train points, train pieces left, cards, tickets and
   longest trail. Under another player's numbers, the cards known to be in its hand (face-up takes
   not yet spent); at the end, when hands are laid open, all of it, and its tickets.
 -->
@@ -31,7 +31,7 @@
     <thead>
       <tr>
         <td></td>
-        <th>Points</th>
+        <th>Train points</th>
         <th title="The plastic trains placed on routes, one per space. Not cards. Ending a turn with {model.endTriggerTrains} or fewer starts the final round.">Train pieces</th>
         <th title="Train cards in hand.">Cards</th>
         <th>Tickets</th>

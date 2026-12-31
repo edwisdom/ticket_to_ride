@@ -30,6 +30,8 @@
     lit?: Map<string, Light>;
     /** Cities to point out, e.g. a hovered ticket's: lit more than any. */
     highlight?: string[];
+    /** Dim the rest of the map while cities are pointed out. */
+    dim?: boolean;
     /** Segments that can be clicked; none when absent. */
     selectable?: Set<number> | null;
     /** The segment the last move claimed: its train is pointed out. */
@@ -45,6 +47,7 @@
     scores = [],
     lit = new Map(),
     highlight = [],
+    dim = true,
     selectable = null,
     recent = null,
     onselect,
@@ -220,9 +223,11 @@
     <!-- Cities, then their plaques, so a plaque is never under a dot. -->
     {#each layout.cities as c (c.name)}{@render dot(c, lit.get(c.name))}{/each}
     {#each layout.cities as c (c.name)}{@render plaque(c, lit.get(c.name))}{/each}
-    <!-- The pointed-out ones are drawn again, larger, over a map gone dim. -->
+    <!-- The pointed-out ones are drawn again, larger, over the rest. -->
     {#if hot.length}
-      <rect class="dusk" x={layout.square} y={layout.square} width={W - 2 * layout.square} height={H - 2 * layout.square} pointer-events="none" transition:fade={{ duration: 140 }} />
+      {#if dim}
+        <rect class="dusk" x={layout.square} y={layout.square} width={W - 2 * layout.square} height={H - 2 * layout.square} pointer-events="none" transition:fade={{ duration: 140 }} />
+      {/if}
       {#each hot as c (c.name)}{@render dot(c, 'hot')}{/each}
       {#each hot as c (c.name)}{@render plaque(c, 'hot')}{/each}
     {/if}
@@ -316,9 +321,8 @@
   .rays {
     fill: #ffd23e;
     stroke: #2b1206;
-    stroke-width: 1.6px;
+    stroke-width: 0.11;
     stroke-linejoin: round;
-    vector-effect: non-scaling-stroke;
   }
   .bright .rays {
     transform: scale(1.15);
@@ -326,11 +330,9 @@
   .quiet .rays {
     transform: scale(0.85);
     fill: #efdca0;
-    stroke-width: 1.2px;
   }
   .hot .rays {
     fill: #ffe45c;
-    stroke-width: 2px;
     transform: scale(1.7);
     animation: shine 1.2s ease-in-out infinite alternate;
   }
@@ -359,19 +361,14 @@
     letter-spacing: 0.03em;
     fill: #2e1d10;
   }
-  .plaque.quiet rect,
-  .plaque.bright rect,
-  .plaque.hot rect {
-    vector-effect: non-scaling-stroke;
-  }
   .plaque.quiet rect {
     fill: #f3dc98;
-    stroke-width: 1px;
+    stroke-width: 0.08em;
   }
   .plaque.bright rect {
     fill: #ffd23e;
     stroke: #2b1206;
-    stroke-width: 1.6px;
+    stroke-width: 0.13em;
   }
   .plaque.hot {
     transform-box: fill-box;
@@ -381,7 +378,7 @@
   .plaque.hot rect {
     fill: #fff3a6;
     stroke: #2b1206;
-    stroke-width: 2.2px;
+    stroke-width: 0.15em;
   }
   .tip rect {
     fill: #2b1a10;

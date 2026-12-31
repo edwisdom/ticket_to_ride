@@ -130,6 +130,7 @@
           scores={view.seats.map((s) => s.score)}
           lit={litCities(view, viewer, model)}
           highlight={pointing ?? []}
+          dim={!keeps.length}
           selectable={claimable.size ? claimable : null}
           {recent}
           onselect={select}
@@ -261,12 +262,21 @@
     padding: 10px 12px 12px;
     height: calc(100vh - 44px);
   }
-  /* In a tall one its width runs out: it takes all of that, and the panels go under it. */
-  @media (max-aspect-ratio: 21/20), (max-width: 760px) {
+  /* In a tall one its width runs out: it takes all of that, and the panels go under it. So they do
+     in a narrow one, unless that is a good deal wider than tall: a phone on its side. */
+  @media (max-aspect-ratio: 21/20), (max-width: 760px) and (max-aspect-ratio: 5/4) {
     .game:not(.watching) {
       grid-template-columns: minmax(0, 1fr);
       grid-template-rows: auto minmax(0, calc((100vw - 24px) / var(--aspect))) minmax(min(400px, 45vh), 1fr);
       grid-template-areas: 'status' 'board' 'side';
+    }
+  }
+  /* There the status line would wrap into half the height beside the panels: it goes over them. */
+  @media (max-width: 760px) and (min-aspect-ratio: 5/4) {
+    .game {
+      grid-template-areas:
+        'status status'
+        'board side';
     }
   }
   .game.watching {
