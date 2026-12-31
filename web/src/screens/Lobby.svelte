@@ -28,7 +28,13 @@
   const fail = (e: unknown) => (error = e instanceof HttpError || e instanceof Error ? e.message : String(e));
 
   $effect(() => {
-    api.agents().then((a) => (agents = a), fail);
+    api.agents().then((a) => {
+      agents = a;
+      // A server seats whichever bots it was started with, so the defaults above may be missing.
+      const offered = (spec: string) => (a.some((x) => x.spec === spec) ? spec : (a[0]?.spec ?? spec));
+      opponent = offered(opponent);
+      watch = [offered(watch[0]), offered(watch[1])];
+    }, fail);
   });
   $effect(() => {
     const id = me.player?.id;
