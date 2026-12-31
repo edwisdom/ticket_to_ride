@@ -182,7 +182,9 @@ no gain against H6. Against people we don't know yet.
   gave the side to move 83%. Told the other side's real tickets, it said 54%. Tickets dealt at random
   seldom fit the track that side has built, so it looks worse off than it is. Comparing moves still
   works, but in nearly half of all looks the first choice already scores over 95%, which leaves no
-  room for a better move to show.
+  room for a better move to show. One case to tell it with: on turn 53 of Edwin's first game, both of
+  Edwin's tickets were finished, worth 36 points. It would have pictured Edwin losing 9 on tickets and
+  given itself 89%. It lost by 40.
 - **It never learned to draw extra tickets, and that may not matter yet.** A late-draw rule bolted
   onto it broke even at best. Against itself it finishes in 64 turns, which leaves a late ticket
   little time to pay.
@@ -380,6 +382,7 @@ rested on them: it comes from whole games with nothing revealed.
 | What look-ahead is worth, by when it starts and whether tickets are known | WORKLOG, 2026-12-30 |
 | How rosy the look-ahead's win rates are, by trains left | WORKLOG, 2026-12-30, and `2026-12-30-look-ahead`, below |
 | The board at turn 61 of Edwin's second game, with the gap marked | `play-copy.db` in `2026-12-30-first-games`, below |
+| The game's page before and after December 30, at the same moments of Edwin's two games | `2026-12-31-before-and-after`, below |
 | Strength and tickets finished through the night, as the variety bonus fades | [data/2026-12-30-self-play-night.csv](data/2026-12-30-self-play-night.csv) |
 | The same for the trials that lost their tickets | [data/2026-12-30-self-play-trials.csv](data/2026-12-30-self-play-trials.csv) |
 
@@ -391,7 +394,7 @@ October's curve: 356 at the start, 1518 at 10M decisions, 1654 at 20M, 1739 at 3
 `.claude/worktrees/rtk-removal-f18a26/runs/play.db`. There is one copy of both, in
 `.claude/worktrees/eager-driscoll-1a583f/runs/backup-october`. Everything from December 29 and 30 is
 in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`, `2026-12-30-first-games`,
-`2026-12-30-look-ahead`, `20261230-001513-offer-visible-nogit` and
+`2026-12-30-look-ahead`, `2026-12-31-before-and-after`, `20261230-001513-offer-visible-nogit` and
 `20261230-013142-selfplay-night-nogit`, whose `checks/` holds the night's final agent (also at
 `champions/self-play-night.pt`, the name it has in the game). Games people play against it go in
 `play.db` there. Cleaning up that worktree would delete them all. The 123–4 win over the old H3

@@ -126,7 +126,13 @@ than you. In between we'd need more.
 ### 2. Teach it to guess the other side's tickets
 
 A person reads your track and guesses where you're heading. The agent doesn't. When it looks ahead, it
-deals you tickets at random, and most don't fit your track. So it thinks it's winning when it isn't:
+deals you tickets at random, and most don't fit your track. So it thinks it's winning when it isn't.
+
+Take turn 53 of your first game. Your trains ran unbroken from Los Angeles to Miami and to Chicago,
+and both your tickets were finished, worth 36 points. Look-ahead would have pictured you with tickets
+like Montreal to Vancouver, losing 9 points on them, and given itself an 89% chance. You won by 40.
+
+It's the same across many games:
 
 | At 538 late positions, the side to move | Wins |
 |---|---|

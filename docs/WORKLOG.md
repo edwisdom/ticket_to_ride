@@ -5,6 +5,42 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-31 — The small ticket maps are back, and a server builds its own page
+
+**The tickets you hold show their small map again.** The bigger map had turned them into lines of text.
+The lit cities show where tickets go, but not which two belong together, or how far apart they are, and
+Edwin missed that.
+
+- **The log gives up the room, so the big map keeps its size.** The tickets sit two to a row, each with
+  its map (`TicketMap.svelte`, which the ticket box uses too). Two tickets take 53 pixels where two lines
+  took 44, and four take 108 where four lines took 87.
+- **Watching two bots stays at a line a ticket.** That list lies under the big map, and small maps made
+  the big one up to 49 pixels narrower.
+- **On a phone, your cards and tickets show in full.** They were squeezed into 100 pixels before, which
+  hid the last line.
+- **Checked** old against new at seven window sizes with 2 to 8 tickets: in every one of 84 cases the big
+  map is as wide as it was, and no city name is cut.
+
+**`ttr serve` builds the page before it starts.** The page is built and git-ignored, so merging the new
+look into `main` didn't carry it anywhere. A server started from the main checkout would still have shown
+the page built there on 18 October.
+
+- **It builds unless the page was made from exactly what is in `web/` now.** If the build fails, it says so
+  and doesn't start. An installed package has no `web/` beside it and serves the page it came with.
+- **It compares contents, not dates.** Letting `make` decide would have been less code, but the one on
+  macOS goes by whole seconds, and missed a change made 0.05 s after a build.
+- **Servers that start together build it once.** The second waits for the first.
+- **The browser asks for the page every time** (`Cache-Control: no-cache`). Without that it may go on
+  showing an old one.
+- **Checked** by starting a server in a brand-new copy, one in the main checkout with October's page, and
+  two at the same moment on an old page. All of them served the new one.
+
+`main` is on GitHub, up to this entry. Trained agents and saved games aren't: `runs/` is git-ignored.
+Pictures of the page before and after, at the same moments of Edwin's two games, are in
+`runs/2026-12-31-before-and-after`.
+
+---
+
 ## 2026-12-30 — Four branches merged, and the odds at turn 61 corrected
 
 The four entries below were built side by side, each on its own branch, and are now together: the
