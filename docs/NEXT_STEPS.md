@@ -1,227 +1,150 @@
 # What to try next, and why
 
-*Updated 2026-12-31, while steps 2 and 3 were running overnight. Still a proposal to argue with. Once we agree,
-PLAN.md §14.3 changes to match. The history and evidence are in [lab_notebook.md](lab_notebook.md).*
+*Updated 2026-12-31, after the second night and our first games against another program. Still a proposal
+to argue with. Once we agree, PLAN.md §14.3 changes to match. The history and evidence are in
+[lab_notebook.md](lab_notebook.md).*
 
 ## The short version
 
-You and the night's agent have won one game each, and your friend lost two of three to it. Five games
-can't say who is better, but yours showed a weak spot: it can leave a gap in its own track for turns
-on end, and it rarely blocks yours.
+Last night worked. The agent now works out your tickets from your track, and a second night of training
+made its network stronger. Together they beat yesterday's look-ahead agent 74% of the time.
 
-The same agent can now look ahead. Late in the game it plays every legal move out many times on
-guesses at what it can't see, then picks. That version beats the plain agent about two games in
-three, with no new training, and you can play it now.
+Then we played DeepTTR, a rival program from November. Its network beats ours 61.5% of the time. Our full
+agent, looking ahead, beats that same network 59% of the time. That isn't a fair match yet, because DeepTTR
+can look ahead too, and here it didn't.
 
-So search moves from last to first:
+The gap between the networks is tickets. DeepTTR takes bigger ones and finishes them, much as you do. Ours
+nearly always holds two cheap ones. It has only ever played against itself, so it never practised anything
+else.
 
-1. **Play the look-ahead agent.** It's built, and your games are the real test.
-2. **Teach it to guess your tickets.** Today it imagines random ones, and that misleads it badly.
-3. **Train on from the night's agent.** Started on December 31, after the guessing test.
-4. **Play DeepTTR.** It's a rival program we didn't know about, and the best outside test there is.
+1. **Make it practise bigger hands.** In part of tonight's training games it would be dealt its tickets at
+   random.
+2. **Play the new agent.** Your games are still the test that counts.
+3. **Play DeepTTR with both sides looking ahead.** That's the match that tells us which program is better.
+4. **If practice isn't enough, build the map into the network.** That needs a rented GPU.
 
 ## Where we stand
 
-| Average per game against H6 | You (9 games) | October's best | The night's agent |
+| It wins against | The first night's network | The second night's | The new agent |
 |---|---|---|---|
-| Points from routes | 86 | 89 | 94 |
-| Points from tickets | +34 | −23 | +7 |
-| Tickets finished | 2.8 | 0.01 | 1.2 |
-| Wins | 8 of 9 | 71% | 88% |
-| Points ahead at the end | 42 | 17 | 34 |
+| H6, our best scripted bot | 86% | 88% | 94% |
+| DeepTTR, not looking ahead | 29.5% | 38.5% | 59.2% |
 
-Against H6, you and the agent look about level. Against each other, so far you are:
+The new agent is the second night's network, looking ahead and guessing tickets.
 
-| Your two games | You | The agent | | You | The agent |
-|---|---|---|---|---|---|
-| Points from routes | 83 | 93 | | 70 | 88 |
-| Points from tickets | +36 | −4 | | +24 | +2 |
-| Longest route | 10 | 0 | | 0 | 10 |
-| **Total** | **129** | 89 | | 94 | **100** |
+| Average per game | Our new network | DeepTTR | You, against H6 |
+|---|---|---|---|
+| Points from routes | 89 | 78 | 86 |
+| Points from tickets | +14 | +33 | +34 |
+| Tickets finished | 1.5 | 2.9 | 2.8 |
 
-It builds better-paying routes. You finish your tickets: five of five, to its two of four.
+**DeepTTR plays tickets the way you do.** It finishes nearly all it takes, and in over half its games it
+draws more around turn 51.
 
-**Your friend's three games look the same.** They lost 92 to 97 and 91 to 108, then won 118 to 67. They
-finished nine of ten tickets, to its two of six. The first game was theirs until the last turn, when
-they drew tickets and had to keep one they couldn't finish. Drawing cards wins it 102 to 97.
+**Looking ahead hides our gap rather than closing it.** The new agent plays its own tickets no better. It
+gets in the way of DeepTTR's about twice as often, which costs DeepTTR about 9 points a game.
 
-PLAN.md's finish line for this phase has four parts:
+## Why DeepTTR's network beats ours
 
-| To finish Phase 6 | The night's agent | |
-|---|---|---|
-| A copy of it, trained only to beat it, wins 55% at most | 49%, the best of four copies | Yes, but the test is too easy |
-| Rates 2050 or more against the scripted bots | 2143 | Yes |
-| Wins 55% or more against every October agent | 95% or more | Yes |
-| Finishes a ticket a game, and draws extra tickets in some games | 1.1 to 1.2; never draws | Half |
+I swapped one kind of decision at a time, on the same 250 deals:
 
-**The first test missed the weak spot.** The copies never found the moves that look-ahead finds, and
-with those it loses two games in three. I'd add "look-ahead built from it wins 55% at most" to the
-list.
+| Our new network against | We win |
+|---|---|
+| DeepTTR as it is | 37% |
+| DeepTTR, never drawing tickets after the opening | 40% |
+| DeepTTR, with our network choosing its tickets | 47% |
+| DeepTTR, while it also chooses *our* tickets | 30% |
 
-**I would drop the half it misses.** Drawing tickets was on the list as a sign that an agent isn't
-just rushing. This one finishes tickets, so the sign has done its job. When I made it draw late by
-rule, as you do, it broke even at best.
-
-## What your two games showed
-
-**The second one turned on Salt Lake City.** From turn 52 the agent's track was in two halves, north
-and south. By turn 60 one more claim, Helena to Salt Lake City, would join them, finish a ticket and
-take the longest route. On turn 61 you held three locomotives and could have taken that route first.
-I replayed that moment 600 times with the hidden cards dealt again:
-
-| Your move on turn 61 | You win | If its tickets are guessed at random |
-|---|---|---|
-| Claim Helena to Salt Lake City | 89% | 96% |
-| Claim Denver to Helena, which the agent would have done in your seat | 16% | 75% |
-| Draw a ticket, as you did | 9% | 54% |
-
-With the cards as they really lay, the block wins the game 96 to 76.
-
-**I first gave you the wrong odds.** I told you 94%, 75% and 52%, using the last column's method.
-Random tickets rarely fit the track the agent has built, so it looked much worse off than it was. The
-first column keeps the tickets it really held. You couldn't see those, but you could see the gap.
-
-**Your reading of it was right for H6 and wrong for this agent.** You told me you were playing
-quickly, watching how fast it ran out of trains, and took it to be laying the last ones for points.
-H6 does play that way: once down to 8 trains, it joins two pieces of its track 4% of the time. This
-agent does so 37% of the time. When it gets that low, the map is worth a look.
-
-**The agent has the same blind spot.** In your seat it would never have made that block, and it left
-its own gap open for ten turns. My guess is that self-play won't fix this by itself: against itself
-it blocks only about once in two games, so a gap seldom gets punished.
-
-## What the night showed
-
-**A slow fade is my best guess for what kept the tickets.** We pay the agent a small bonus for
-keeping its play varied. In ten-minute trials the bonus faded fast, and the agent dropped its
-tickets and rushed. Over the night it started higher, faded for five hours, and the tickets stayed.
-
-**What I don't know.** This is one run, so I can't prove what mattered or how much was luck. It was
-still improving, slowly, when it stopped.
+- **Its choice of tickets is most of its edge,** and mostly the choice at the opening. Offered the same
+  three tickets, ours usually takes the cheaper hand when the two disagree.
+- **Better tickets alone make ours worse.** With DeepTTR's choices it finishes two in three, where DeepTTR
+  finishes nearly nine in ten. So its taste for cheap tickets makes sense, given what it can finish.
 
 ## The steps
 
-### 1. Play the look-ahead agent
+### 1. Make it practise bigger hands
 
-A separate session built it, and I checked it in real games through the server. In the lobby it's
-called "PPO + look-ahead".
+In part of its games its opening tickets would be picked at random, and now and then it would have to draw
+more late on. It learns to finish what it's given, and then which tickets are worth taking.
 
-| | Games | It wins |
+Three checks tell us quickly whether it works, and each takes minutes:
+
+| | Today | DeepTTR |
 |---|---|---|
-| Against the plain agent | 340 | 66% (62% to 70%) |
-| Against H6 | 200 | 87%, where the plain agent wins 86% |
+| Share of tickets it finishes, when DeepTTR chooses them | 66% | 89% |
+| Share it finishes when it has to keep all three opening tickets | 56% | |
+| Its network's wins against DeepTTR's, over 1,000 games | 38.5% | |
 
-It looks once either side is down to 30 trains, and changes about one move a game. A look takes about
-0.2 seconds, or 1 second at worst. Heavy work on the laptop slows it down: one move took 20 seconds
-while I was testing with every core busy.
+**I'd keep DeepTTR as a test and never train against it.** Training on a copy of it might close the gap
+faster. But it's the only outside test we have, and beating it would prove less afterwards.
 
-**The catch:** it plays best against itself, because then it knows exactly how its opponent will
-reply. Against H6, which plays differently, I can't see a gain. You play differently too. That makes
-your games the real test.
+**The catch:** the agent may get worse before it gets better, as it did on the first night. And it's one
+run, so luck will play a part.
 
-I'd save your next games for this version, and take your time over them. The map is bigger now and
-your ticket cities stay lit, so it should be easier to watch what it's building. **What ten games can
-say:** if you win eight or more, it isn't there yet. If you win two or fewer, it's probably better
-than you. In between we'd need more.
+### 2. Play the new agent
 
-### 2. Teach it to guess the other side's tickets
+It reads people too. In the 14 recorded games by you and your friend, it gave the tickets a person really
+held 15 times the chance that a blind guess would. It also blocks more than before.
 
-A person reads your track and guesses where you're heading. The agent doesn't. When it looks ahead, it
-deals you tickets at random, and most don't fit your track. So it thinks it's winning when it isn't.
+Play slowly, and expect it to go for your gaps. If you win eight games of ten, it isn't there yet. If you
+win two or fewer, it's probably better than you.
 
-Take turn 53 of your first game. Your trains ran unbroken from Los Angeles to Miami and to Chicago,
-and both your tickets were finished, worth 36 points. Look-ahead would have pictured you with tickets
-like Montreal to Vancouver, losing 9 points on them, and given itself an 89% chance. You won by 40.
+### 3. Play DeepTTR with both sides looking ahead
 
-It's the same across many games:
+A look takes DeepTTR's large network about 10 seconds on this laptop, so 100 games would need about 14
+hours. That would still leave the answer uncertain by 10 points either way. Its small network is only a
+little weaker and about five times faster, so I'd start there.
 
-| At 538 late positions, the side to move | Wins |
-|---|---|
-| In the games as they really ended | 50% |
-| By its look-ahead, with random tickets | 83% |
-| By the same look-ahead, told the real tickets | 54% |
+I don't know how much look-ahead adds for DeepTTR. Its author doesn't say. In the one game I timed, it
+changed a single move of 52.
 
-In nearly half its looks, its first choice already seems to win more than 95% of the time. Then no
-other move can look better, even when one is.
+### 4. Build the map into the network
 
-In my trial, the version told the real tickets won 85% of its games against the plain agent. The same
-version without them won 58%. That's cheating, but it shows how much a good guess could be worth.
-
-**This is how superhuman Stratego was built:** train by self-play, learn to guess what is hidden, then
-look ahead on those guesses. Two tickets make only about 400 possible hands, so we can weigh every one
-of them. There are three ways to do it, and the overnight session compares them:
-
-| Way to guess | A hand is likely if | Catch |
-|---|---|---|
-| A rule | your track wastes few trains on the way to it | People detour |
-| Bayes' rule | our own network, holding it, would have made your moves | You aren't our network |
-| A small network | hands like it went with tracks like yours in self-play | It knows only the players it saw |
-
-In Skat, where all three kinds were compared, any decent guess brought most of the gain. A taste of the
-first: on turn 53 of your first game it puts your real pair 16th of 378.
-
-**The catch:** nobody guesses perfectly, so the real gain will be smaller than the trial's.
-
-### 3. Train on from the night's agent
-
-I first proposed a new run with a new seed. A run of the same length would mostly buy back what we have,
-so the overnight session continues from the night's agent, with three changes:
-
-- **The part that judges positions sees everything,** your tickets and cards included, in training only.
-  In DouDizhu that made plain PPO far stronger.
-- **The bonus for varied play goes back up, then fades again,** so it tries moves it had given up on,
-  such as blocks.
-- **The version that plays is an average of recent ones,** which steadies it.
-
-**The catch:** it still won't tell us how much of the first night was luck.
-
-After that, the network could learn from look-ahead's choices instead of only from its own. That is
-how it might learn to block. DeepTTR improved a lot while doing this, though other things changed too.
-
-### 4. Play DeepTTR
-
-It plays the full US map, its code and weights are public, and it calls itself superhuman. Beating it
-would be the first evidence that ours is the best Ticket to Ride program. It wouldn't replace games
-against strong people. It needs a download of about 116 MB from a little-known project, so I'd read its
-code before running any of it.
+Ours reads the board as one long list of numbers. DeepTTR's reads each route, city and ticket as a thing
+of its own, and knows which of them touch. It is also 17 times larger. If practice stalls, this is what
+I'd try next. It's too slow to train here, so I'd price a rented GPU first and ask you.
 
 ## What I'd leave for later
 
 | Idea | Why it can wait |
 |---|---|
-| The style league (Phase 6.1) | It was meant to bring tickets and make agents hard to beat. Self-play brought the tickets, and look-ahead goes at the weak spots more directly |
-| Starting from a copy of H6 | It was the fallback if self-play never found tickets |
+| A mix of training opponents (the style league, Phase 6.1) | DeepTTR trained that way, so it's worth trying if practice alone isn't enough |
+| Guessing your cards as well as your tickets | The overnight session found it's the next most useful guess, but the ticket gap is bigger |
+| Learning from look-ahead's choices | The network could learn blocks that way. DeepTTR did this, but its last 4 million games of it brought almost nothing |
 | Memory of past moves | Worth trying once longer training stops helping |
-| Bigger network | October's was worse in the same time. Worth another look if step 2 shows a ceiling |
 | More players, other maps | The same recipe should run there. First make sure of this one |
 
 ## What should count as superhuman
 
-- **Beat strong people, not bots.** Partway through the night the agent rated 1985, no higher than
-  October's best, while beating them 95% of the time. Ratings against the scripted bots stopped
-  measuring strength some time ago.
-- **Beat people who are trying.** Your two games were quick ones, so they say even less than two
-  careful games would. The games that count should be played slowly.
+- **Beat the best program first,** with both sides at full strength. DeepTTR calls itself superhuman. If ours
+  can't beat it, ours isn't.
+- **Beat strong people, not our own bots.** Those stopped telling us much some time ago: 88% against H6 gave
+  no hint of losing to DeepTTR.
+- **Beat people who are trying.** Your two games were quick ones. The games that count should be played
+  slowly.
 - **Fix the number of games in advance.** To show it's better than even, we'd need about 170
   games if it truly wins 60%, about 40 at 70%, and about 20 at 80%. (That allows a 5% risk of
   a false claim and a 20% risk of missing a real edge.)
 
+**I take one suggestion back.** I'd proposed dropping "draws extra tickets" from PLAN.md's finish line for this
+phase. The strongest network we know does it in over half its games, so I'd keep it. The swap above can't
+show yet that it wins games by it.
+
 ## Questions for you
 
-1. Would you play about ten games against the look-ahead version, at your own pace?
-2. May I download DeepTTR and play our agents against it?
-3. Are you happy to drop "draws extra tickets" from the finish line?
-4. Who should it have to beat? You, a top-ranked online player, several of them?
+1. How should we close the gap to DeepTTR's network: practice, training against it, or a new network?
+2. Would you play about ten games against the new agent, at your own pace?
+3. Who should it have to beat? You, a top-ranked online player, several of them?
 
 ## To start the games again
 
-Run these from this worktree. Yours, at http://localhost:8000, with look-ahead first in the list:
+Run these from this worktree. Yours, at http://localhost:8000, with the new agent first in the list:
 
 ```bash
-uv run ttr serve --agents look:runs/champions/self-play-night.pt,ppo:runs/champions/self-play-night.pt,h6,h5,h3
+uv run ttr serve --agents look:runs/champions/self-play-second-night.pt,ppo:runs/champions/self-play-second-night.pt,h6,h5,h3
 ```
 
-Your friend's, at http://localhost:8001, with only the trained agent and a separate record of games:
+Your friend's, at http://localhost:8001, with only the first night's agent and a separate record of games:
 
 ```bash
 uv run ttr serve --port 8001 --db runs/play-friends.db --agents ppo:runs/champions/self-play-night.pt
@@ -232,7 +155,7 @@ Wi-Fi, with no password.
 
 ## Keep these files safe
 
-The night's agent, your games against it, your friend's games, look-ahead's test games, a copy of
-October's runs and a copy of your nine games against H6 are all in one git-ignored folder: `runs/`
-in the worktree `.claude/worktrees/eager-driscoll-1a583f`. Cleaning up that worktree would delete
-them. I'd move them into `runs/` in the main checkout.
+Both nights' networks, everyone's games, the matches against DeepTTR and a copy of October's runs are all in
+one git-ignored folder: `runs/` in the worktree `.claude/worktrees/eager-driscoll-1a583f`. The second night's
+training run is in `runs/` of the worktree `guess-tickets-f1ac33`. Cleaning up either worktree would delete
+what's in it. I'd move both into `runs/` in the main checkout.

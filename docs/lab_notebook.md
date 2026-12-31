@@ -16,10 +16,10 @@ or something breaks in a way worth telling. A few lines are enough:
 A bot, trained on modest hardware, that beats the best human players at two-player Ticket to
 Ride (US map) over enough games to be sure.
 
-| | Today, 2026-12-30 |
+| | Today, 2026-12-31 |
 |---|---|
-| **We can say** | A correct, fast engine for the full game. An agent trained from scratch, in one night on one laptop, that beats every scripted bot and every earlier agent of ours and finishes its tickets. A clear case of a rating that misled us. |
-| **We can't say yet** | Anything about strong human players: Edwin is the only person who has played our bots, and has played a learned one twice, winning once. That a second night would turn out the same. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
+| **We can say** | A correct, fast engine for the full game. An agent trained from scratch, in two nights on one laptop, that beats every scripted bot and every earlier agent of ours, and works out its opponent's tickets from the track. Two clear cases of our own yardsticks misleading us. |
+| **We can't say yet** | That it's the best program: DeepTTR's network beats ours, and the two haven't met with both looking ahead. Anything about strong human players: Edwin is the only person who has played our bots, and has played a learned one twice, winning once. That a second night would turn out the same. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
 
 ## Timeline
 
@@ -41,6 +41,9 @@ Ride (US map) over enough games to be sure.
 | Dec 30 | A friend of Edwin's plays it too | They lose two of three, the first by a slip on the last turn |
 | Dec 30 | Look-ahead becomes an agent people can play, and the web client gets a bigger map | 66% against the plain agent over 340 games. Its win rates turn out far too rosy |
 | Dec 31 | Research into guessing hidden information | Superhuman Stratego was built the way we are going. A rival Ticket to Ride program turns up |
+| Dec 31 | The agent guesses its opponent's tickets | 71.5% against itself without the guess, and 94% against H6 |
+| Dec 31 | A second night of self-play | Beats the first night's network 64% of the time, over 20,000 games |
+| Dec 31 | First games against another program | DeepTTR's network beats our newest one in 61.5% of games. Our full agent, looking ahead, beats that network in 59.2% |
 
 ## Decisions, and why
 
@@ -120,11 +123,26 @@ no gain against H6. Against people we don't know yet.
 the real ones, the widest gap we have measured. Stratego's authors saw the same: search added 123 Elo with
 a learned guess and 53 with one that ignored how the opponent plays. *What we chose:* weigh every possible
 hand, since two tickets make only about 400, and compare a rule, Bayes' rule and a small network. *Cost:* a
-guess describes the player it was learned from, and people aren't our network. *How it turned out:* the
-test ran overnight; see WORKLOG.
+guess describes the player it was learned from, and people aren't our network. *How it turned out:* no single
+guess was best. Bayes' rule with our own network reads our network well and nobody else. A tiny network that
+only knows what track says of tickets reads strangers, people included. The agent uses both, and leans on
+the first only while the opponent plays as our network would. It wins 71.5% against itself without the
+guess, over 1,000 games, and gains 5 points against H6, where look-ahead alone had gained next to nothing.
 
 **Continue the night's agent instead of starting again** (Dec 31). A new run of the same length would
-mostly buy back what we have. *Cost:* we still can't say how much of the first night was luck.
+mostly buy back what we have. *Cost:* we still can't say how much of the first night was luck. *How it turned
+out:* 63.7% against the first night's network over 20,000 games. It gained about 100 Elo against its own
+kind, 70 against DeepTTR and 23 against H6, and was still improving when it stopped.
+
+**Play every game in both engines at once** (Dec 31). To play DeepTTR, both programs get the same deal, each
+reads the game from its own engine, and every card, legal move and score is compared as they go. *Cost:* a
+small patch to our copy of its engine. *How it turned out:* no unexplained difference in 4,900 games, and
+through this connection DeepTTR repeats one of its own published results (396 of 400 against its card
+hoarder, where it reports 397). So a wiring mistake isn't why we lost.
+
+**Keep DeepTTR as a test, not a teacher** (Dec 31). *Proposed, not decided.* Its licence lets us train against
+it or copy it, and that may be the fastest way past it. But it's the only outside yardstick we have, and
+beating it would prove less once we had trained on it.
 
 ## What we observed
 
@@ -345,6 +363,59 @@ really ended: 50% for the side to move, where replays with the real tickets said
 random ones 83%. Neither figure had looked wrong on its own. The claim that look-ahead helps never
 rested on them: it comes from whole games with nothing revealed.
 
+## The rival that plays its tickets (found Dec 31)
+
+*Our first test against somebody else's work. Our networks lost. Our full agent won, but DeepTTR wasn't looking
+ahead.*
+
+**What happened.** DeepTTR appeared on GitHub in November. We played our networks against its large one, 1,000
+games each, nobody looking ahead:
+
+| Against DeepTTR | We win | Our points | From tickets | Its points | From tickets |
+|---|---|---|---|---|---|
+| The first night's network | 29.5% ± 2.7% | 104 | +10 | 117 | +33 |
+| The second night's network | 38.5% ± 2.8% | 108 | +14 | 116 | +33 |
+
+Nothing of ours had warned us. The second night's network beats H6 88% of the time and every earlier agent
+we have. Even DeepTTR's small network, a seventh the size of its large one, beats it 56% of the time.
+
+**It plays tickets the way Edwin does.** It finishes 92% of its opening tickets to our 76%. In 54% of games it
+draws more, around turn 51 with 18 trains left, and finishes 82% of what it keeps. Edwin finished 2.8 tickets a
+game against H6 and drew only from turn 50 on. DeepTTR finishes 2.9.
+
+**How we found what matters.** We swapped one kind of decision at a time, on the same 250 deals:
+
+| Our second night's network against | We win | Change |
+|---|---|---|
+| DeepTTR as it is | 37.4% | |
+| DeepTTR, never drawing tickets after the opening | 40.4% | +3.0 ± 3.8 |
+| DeepTTR, with our network choosing its tickets | 47.3% | +9.9 ± 4.6 |
+| DeepTTR, while it also chooses *our* tickets | 30.2% | −7.2 ± 3.9 |
+
+Its choice of tickets is most of its edge, and mostly the opening choice. From the same offer the two
+networks choose alike 55% of the time. When they differ, ours takes the cheaper hand in 89% of cases, by 7
+points on average. But handing our network the better tickets makes it worse, because it can't finish them.
+
+**Looking ahead turns the result round.** The full agent guesses tickets and looks ahead from 30 trains on. Against
+the same DeepTTR network it wins 59.2% ± 4.2% of 500 games, where our plain network wins 37.4% on those deals: a
+gain of 21.8 ± 4.4 points. It does this without playing its own tickets better. It still never draws extra ones.
+But its claims get in the way of an open DeepTTR ticket 0.8 times a game instead of 0.4, and DeepTTR misses 0.60
+tickets a game instead of 0.35. Its tickets then bring it 24 points instead of 33.
+
+*It isn't a fair match yet.* DeepTTR can look ahead too, and here it didn't. A look takes its large network about 10
+seconds on this laptop, so 100 games would need about 14 hours. Its author doesn't say what look-ahead adds. In
+the one game we timed, it changed a single move of 52.
+
+**What we think it means.** Our network has only ever met itself, and both sides nearly always held two cheap
+tickets. It never practised bigger hands, and without practice the cheap ones really are its best choice.
+That is an explanation, not something we've tested.
+
+**What we got wrong on the way.** The first look split the games by how many tickets DeepTTR ended up with. It
+won 58% when it stopped at two, not far below its 62% overall, so for ten minutes we said tickets weren't
+the point. But the games where it stops at two aren't like the others. Swapping one decision and keeping
+the deal said the opposite. And a day earlier we had proposed dropping "draws extra tickets" from the
+finish line, as a sign the agent no longer needed.
+
 ## Other things that went wrong
 
 - **The plan feature was cut short** for 43–44% of open tickets in H3 games, because a
@@ -366,7 +437,8 @@ rested on them: it comes from whole games with nothing revealed.
   put a ceiling on what the agent could know, and we couldn't see that ceiling.
 - **A cheap yardstick or an honest one.** Rating against scripted bots takes seconds. It
   can't tell strength from exploiting those bots. Challengers trained to beat the agent are
-  more honest and take ten minutes each. People are the real test, and the scarcest.
+  more honest and take ten minutes each. A rival's program told us more in two minutes than either.
+  People are the real test, and the scarcest.
 - **A quick start or a clean start.** Scripted opponents gave a strong agent in minutes, and
   its habits stayed in everything trained from it. A clean start turned out to be as quick:
   ten minutes of self-play from scratch beat it 86% of the time.
@@ -393,6 +465,8 @@ rested on them: it comes from whole games with nothing revealed.
 | What look-ahead is worth, by when it starts and whether tickets are known | WORKLOG, 2026-12-30 |
 | How rosy the look-ahead's win rates are, by trains left | WORKLOG, 2026-12-30, and `2026-12-30-look-ahead`, below |
 | The board at turn 61 of Edwin's second game, with the gap marked | `play-copy.db` in `2026-12-30-first-games`, below |
+| Points from routes and tickets against DeepTTR, and what each swap is worth | `2026-12-31-deepttr`, below |
+| How much likelier each guess finds the real tickets, by opponent | WORKLOG, 2026-12-31 |
 | The game's page before and after December 30, at the same moments of Edwin's two games | `2026-12-31-before-and-after`, below |
 | Strength and tickets finished through the night, as the variety bonus fades | [data/2026-12-30-self-play-night.csv](data/2026-12-30-self-play-night.csv) |
 | The same for the trials that lost their tickets | [data/2026-12-30-self-play-trials.csv](data/2026-12-30-self-play-trials.csv) |
@@ -405,19 +479,21 @@ October's curve: 356 at the start, 1518 at 10M decisions, 1654 at 20M, 1739 at 3
 `.claude/worktrees/rtk-removal-f18a26/runs/play.db`. There is one copy of both, in
 `.claude/worktrees/eager-driscoll-1a583f/runs/backup-october`. Everything from December 29 and 30 is
 in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`, `2026-12-30-first-games`,
-`2026-12-30-look-ahead`, `2026-12-31-before-and-after`, `2026-12-31-ticket-guessing`,
+`2026-12-30-look-ahead`, `2026-12-31-before-and-after`, `2026-12-31-ticket-guessing`, `2026-12-31-deepttr`,
 `20261230-001513-offer-visible-nogit` and
 `20261230-013142-selfplay-night-nogit`, whose `checks/` holds the night's final agent (also at
 `champions/self-play-night.pt`, the name it has in the game). Games people play against it go in
 `play.db` there. Cleaning up that worktree would delete them all. The 123–4 win over the old H3
-isn't in any of these databases, only in the worklog.
+isn't in any of these databases, only in the worklog. The second night's training run and the tests of the
+ticket guess are in `.claude/worktrees/guess-tickets-f1ac33/runs`. Its network is also in `champions` in the
+first folder.
 
 ## Related work
 
 | Work | Why it matters to us | Checked? |
 |---|---|---|
 | [Superhuman Stratego](https://arxiv.org/abs/2511.07312) (2025) | Self-play from scratch, then a learned guess at the hidden pieces, then search with it. 15 wins, 4 draws and 1 loss against the most decorated player. 16 H100 GPUs for a week. | Main text |
-| [DeepTTR](https://github.com/ivan-gorbadei/DeepTTR) (November 2026) | The closest rival: the full US map for 2 to 5 players, with open code and weights. Its network learns to guess tickets, but its look-ahead still deals them at random. Its rating rose from 990 to 1226 while it also learned from look-ahead, among other changes. | Its documents, and the code that deals tickets |
+| [DeepTTR](https://github.com/ivan-gorbadei/DeepTTR) (November 2026) | The closest rival: the full US map for 2 to 5 players, with open code and weights. Its network learns to guess tickets, but its look-ahead still deals them at random. Its rating rose from 990 to 1226 while it also learned from look-ahead, among other changes. It learned tickets first, with routes worth nothing, and later played against a mix of opponents. It beats our network when neither looks ahead. | Its documents, the code we run, and several thousand games |
 | [Guessing cards in Skat](https://arxiv.org/abs/1905.10911) (2019) | The cleanest comparison of guesses inside one search. Points a game over no guess, in suit games: simple tables 4.7, a network 8.0, Bayes' rule 10.4. In the other two game types the last two tie. | Main text |
 | [PerfectDou](https://arxiv.org/abs/2203.16406) (2022) | Letting only the value network see everyone's cards in training took plain PPO from 34.6% to 54.0% against a strong DouDizhu bot. | Tables |
 | [SPARTA](https://arxiv.org/abs/1912.02318) (2019) | Look-ahead over a fixed policy, in Hanabi. When both players searched and the guess allowed for no surprises, the score fell from 23 to 14. | Parts |
@@ -438,9 +514,9 @@ read once. The details are in the folder `2026-12-31-ticket-guessing`.
 - How much do two runs differ by luck alone? Every setting so far has been run once.
 - How good is the night's agent against a strong person who is taking their time? Two quick games
   with Edwin can't say.
-- Does look-ahead still help against someone whose habits it can't predict?
-- How well can the other side's tickets be guessed from its track, by a rule or by a network, and how
-  much of the 85% would that buy?
+- Would practice with bigger hands of tickets close the gap to DeepTTR?
+- Which is stronger when both look ahead, DeepTTR or ours?
+- How strong is DeepTTR against people? Nobody has published games that say.
 - What limits it now: the training time, the schedule, the size of the network?
 - How strong are the best two-player US-map players, and how would we get games with them?
 - Would self-play that looks ahead teach the network to block, so that it needs less look-ahead?
