@@ -381,12 +381,14 @@ impl PyState {
 
     // -- search hooks ------------------------------------------------------
 
-    /// Sample a state consistent with everything `observer` can see (PLAN.md §5.5).
+    /// Sample a state consistent with everything `observer` can see (PLAN.md §5.5), and
+    /// holding nothing real that it cannot.
     ///
-    /// Opponents' blind-drawn cards and the undrawn deck are resampled; the observer's
-    /// hand, the discard, the display, ticket holdings and every public counter are
-    /// reproduced exactly. Two documented approximations -- reshuffle-boundary correlation
-    /// and the ticket ring's return order -- are described in `ttr_core::resample`.
+    /// Opponents' blind-drawn cards, their tickets and open offer, both decks and the next
+    /// reshuffle are dealt again; the observer's hand, tickets and offer, the discard, the
+    /// display and every public counter are reproduced exactly. Two documented
+    /// approximations -- reshuffle-boundary correlation, and tickets dealt uniformly whatever
+    /// a player's track suggests -- are described in `ttr_core::resample`.
     fn resample_from_infoset(&self, observer: usize, rng: &mut PyRng) -> PyResult<Self> {
         self.check_seat(observer)?;
         Ok(Self {
@@ -623,6 +625,24 @@ impl PyVecEnv {
         })
     }
 
+    /// A batch that carries on from `states`, each a position of `game` and copied. Every
+    /// seat is the learner's until `assign`.
+    #[staticmethod]
+    fn from_states(game: &PyGame, states: Vec<PyRef<'_, PyState>>) -> Self {
+        let states = states.iter().map(|s| s.inner.clone()).collect();
+        Self {
+            inner: VecEnv::from_states(game.inner.clone(), states),
+        }
+    }
+
+    /// A copy of environment `env`'s position.
+    fn state(&self, env: usize) -> PyResult<PyState> {
+        self.check_env(env)?;
+        Ok(PyState {
+            inner: self.inner.states()[env].clone(),
+        })
+    }
+
     #[getter]
     fn n_envs(&self) -> usize {
         self.inner.len()
@@ -728,9 +748,7 @@ impl PyVecEnv {
     /// Scripted seats then move inside Rust, so every env is either finished or waiting on
     /// a learner seat after each call.
     fn assign(&mut self, env: usize, seats: Vec<String>) -> PyResult<()> {
-        if env >= self.inner.len() {
-            return Err(PyValueError::new_err(format!("env {env} is out of range")));
-        }
+        self.check_env(env)?;
         if seats.len() != self.n_players() {
             return Err(PyValueError::new_err(format!(
                 "{} seats given for a {}-player game",
@@ -811,6 +829,15 @@ impl PyVecEnv {
             self.inner.obs_size(),
             self.inner.n_actions()
         )
+    }
+}
+
+impl PyVecEnv {
+    fn check_env(&self, env: usize) -> PyResult<()> {
+        if env >= self.inner.len() {
+            return Err(PyValueError::new_err(format!("env {env} is out of range")));
+        }
+        Ok(())
     }
 }
 

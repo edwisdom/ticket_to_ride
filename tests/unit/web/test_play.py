@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import json
 import random
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -107,6 +109,37 @@ def test_a_game_left_on_a_bots_move_carries_on_after_a_restart(tmp_path: Path) -
             snapshot = ws.receive_json()
         assert snapshot["log"][-1]["seat"] == 1, "the bot did not reply after the rebuild"
         assert snapshot["legal"], "the game should be waiting on the person again"
+
+
+def test_a_slow_rebuild_happens_once_and_holds_nobody_up(tmp_path: Path) -> None:
+    """A rebuild asks every bot for every past move, seconds of work for one that looks
+    ahead. Other requests are answered meanwhile, and a second connection to the same game
+    waits for the first one's rebuild."""
+    with TestClient(make_app(tmp_path)) as client:
+        game_id = new_game(client, new_player(client), "mini", "h3", rated=False, seat=1)["id"]
+    app = make_app(tmp_path)
+    with TestClient(app) as client, ThreadPoolExecutor(2) as pool:
+        service = app.state.service
+        rebuild, started, answered = service._rebuild, threading.Event(), threading.Event()
+        rebuilt = []
+
+        def slow(game_id: str) -> object:
+            rebuilt.append(game_id)
+            started.set()
+            assert answered.wait(timeout=10), "a rebuild held up another request"
+            return rebuild(game_id)
+
+        def connect() -> str:
+            with client.websocket_connect(f"/ws/games/{game_id}") as ws:
+                return ws.receive_json()["type"]
+
+        service._rebuild = slow
+        connections = [pool.submit(connect) for _ in range(2)]
+        assert started.wait(timeout=10)
+        assert client.get("/api/meta").status_code == 200
+        answered.set()
+        assert [c.result(timeout=10) for c in connections] == ["snapshot", "snapshot"]
+        assert rebuilt == [game_id]
 
 
 def test_a_bot_that_no_longer_plays_its_moves_is_reported(tmp_path: Path) -> None:

@@ -1,33 +1,40 @@
 //! Determinization: sample a full state consistent with what one seat can actually see.
 //!
-//! This is the primitive ISMCTS is built on (PLAN.md §5.5), and it is the reason the state
-//! carries `certain` and `unknown` at all. **It is built now rather than in Phase 5
-//! deliberately**: it is the one search hook that constrains the *state layout*, and if
-//! the unseen-pool arithmetic did not close against the fields the engine keeps, that is a
-//! second-port-pass problem best discovered while the layout is still free (§8.1
-//! mitigation 2).
+//! This is the primitive search is built on (PLAN.md §5.5), and it is the reason the state
+//! carries `certain` and `unknown` at all. **It was built in Phase 2 deliberately**: it is
+//! the one search hook that constrains the *state layout*, and if the unseen-pool arithmetic
+//! did not close against the fields the engine keeps, that was a second-port-pass problem
+//! best discovered while the layout was still free (§8.1 mitigation 2).
 //!
 //! Far less is hidden in Ticket to Ride than people assume. Face-up takes are public, and
-//! cards spent on a claim are publicly discarded. The invariant the engine maintains is
-//! `hand[p] == certain[p] + unknown[p] blind-drawn cards`, so determinization is:
+//! cards spent on a claim are publicly discarded. Three things are left, and a sample deals
+//! each of them again:
 //!
-//! 1. the unseen pool is the printed deck minus my hand, minus the discard, minus the
-//!    face-up display, minus every opponent's `certain`;
-//! 2. deal `unknown[q]` cards to each opponent by multivariate hypergeometric;
-//! 3. **the remainder is the deck.**
+//! 1. **Cards.** The engine maintains `hand[p] == certain[p] + unknown[p] blind-drawn cards`,
+//!    so the unseen pool is the printed deck minus my hand, the discard, the face-up display
+//!    and every opponent's `certain`. Each opponent is dealt `unknown[q]` cards from it by
+//!    multivariate hypergeometric, and **the remainder is the deck.**
+//! 2. **Tickets.** Every ticket I neither hold nor am choosing from is unseen. Each opponent
+//!    is dealt as many as it holds, an offer open to an opponent as many as it shows, and the
+//!    remainder is the ticket deck.
+//! 3. **The order the discard will come back in**, which is `State::rng`.
 //!
-//! ## Two approximations, stated so nobody "fixes" them
+//! **Nothing real may survive in a sample**: it must be a function of what the observer sees
+//! and of the stream alone. A search built on a sampler that keeps anything back plays
+//! against an opponent it can see through, and it does not look broken, it looks strong.
+//! Until 2026-12-30 this one kept the opponents' real tickets (docs/GOTCHAS.md).
+//!
+//! ## Two approximations, stated so nobody "fixes" them by accident
 //!
 //! * **Uniform resampling ignores correlation with reshuffle boundaries.** A card that
 //!   went into the discard and came back around is treated as interchangeable with one
 //!   that never left the deck. Modelling that exactly would require reconstructing when
 //!   each reshuffle happened relative to each blind draw.
-//! * **The ticket deck's bottom-return ordering is not reconstructed.** Returned tickets
-//!   go to the bottom and can come back around, which is real information; the sampler
-//!   leaves the ticket ring exactly as it is rather than guessing an order.
+//! * **Every unseen ticket is equally likely to be anywhere.** An opponent's track says a
+//!   good deal about its tickets, and a player remembers the ones it returned to the bottom
+//!   of the deck. The sampler uses neither; the state does not record who returned what.
 //!
-//! Both are deliberate and both are documented in PLAN.md §5.5. Neither affects the
-//! conservation laws [`assert_consistent`] checks.
+//! Neither affects the conservation laws [`assert_consistent`] checks.
 //!
 //! ## Not frozen, and not cross-checked against Python
 //!
@@ -39,7 +46,7 @@
 //! the *public state*, so it catches both sides being wrong.
 
 use crate::board::FACEUP_SLOTS;
-use crate::config::EMPTY_SLOT;
+use crate::config::{EMPTY_SLOT, NO_TICKET};
 use crate::rng::Pcg32;
 use crate::state::State;
 
@@ -55,11 +62,12 @@ impl std::fmt::Display for Inconsistent {
 
 impl std::error::Error for Inconsistent {}
 
-/// Sample a state consistent with everything `observer` can see.
+/// Sample a state consistent with everything `observer` can see, and holding nothing real
+/// that it cannot.
 ///
-/// The observer's own hand, the discard, the face-up display, every seat's ticket holdings
-/// and every public counter are reproduced exactly. Opponents' hidden cards and the
-/// undrawn deck are resampled.
+/// The observer's own hand, tickets and open offer, the discard, the face-up display and
+/// every public counter are reproduced exactly. Opponents' blind-drawn cards, their tickets
+/// and open offer, both decks and the next reshuffle are dealt again.
 ///
 /// In debug builds every sample is checked with [`assert_consistent`] before it is
 /// returned, because determinization bugs are silent and devastating: a sampler that leaks
@@ -113,8 +121,16 @@ pub fn resample_from_infoset(state: &State, observer: usize, rng: &mut Pcg32) ->
     sampled.deck[..deck.len()].copy_from_slice(&deck);
     sampled.deck_len = deck.len() as u16;
     // The consumed prefix is gone: a determinization is a *position*, not a replay, and
-    // `position_hash` zeroes that prefix for exactly this reason.
+    // `position_hash` zeroes that prefix for exactly this reason. The seed goes with it.
     sampled.deck_pos = 0;
+    sampled.seed = 0;
+
+    deal_tickets(&mut sampled, observer, rng);
+
+    // A copy of the game's own stream would bring every sample's discard back in the real
+    // order.
+    let mut word = || u64::from(rng.next_u32()) << 32 | u64::from(rng.next_u32());
+    sampled.rng = Pcg32::seeded(word(), word());
 
     debug_assert!(
         assert_consistent(&sampled, state, observer).is_ok(),
@@ -122,6 +138,37 @@ pub fn resample_from_infoset(state: &State, observer: usize, rng: &mut Pcg32) ->
         assert_consistent(&sampled, state, observer).unwrap_err()
     );
     sampled
+}
+
+/// Deal every ticket `observer` cannot see again: to the opponents, to an offer one of them
+/// has open, and to the ticket deck, each getting as many as it had.
+fn deal_tickets(sampled: &mut State, observer: usize, rng: &mut Pcg32) {
+    let offer_is_hidden = usize::from(sampled.cur) != observer;
+    // In id order before the shuffle, so where each ticket really was leaves no trace.
+    let mut unseen: Vec<u8> = (0..sampled.board.n_tickets as u8)
+        .filter(|t| {
+            sampled.tickets[observer] >> t & 1 == 0
+                && (offer_is_hidden || !sampled.offer.contains(t))
+        })
+        .collect();
+    rng.shuffle(&mut unseen);
+    let mut deal = unseen.into_iter();
+    let mut next = || {
+        deal.next()
+            .expect("fewer unseen tickets than places for them")
+    };
+
+    for seat in (0..sampled.n_players()).filter(|&seat| seat != observer) {
+        let held = sampled.tickets[seat].count_ones();
+        sampled.tickets[seat] = (0..held).fold(0, |mask, _| mask | 1 << next());
+    }
+    let offer = sampled.offer.iter_mut().filter(|_| offer_is_hidden);
+    for slot in offer.chain(&mut sampled.tdeck) {
+        if *slot != NO_TICKET {
+            *slot = next();
+        }
+    }
+    debug_assert!(deal.next().is_none(), "an unseen ticket was not dealt");
 }
 
 /// Draw one card from a count vector, weighted by what remains. Returns `None` if empty.
@@ -149,8 +196,11 @@ fn draw_from_pool(pool: &mut [u8], rng: &mut Pcg32) -> Option<usize> {
 /// is confidently wrong with nothing in the logs.
 ///
 /// Checks, in the order PLAN.md §5.5 lists them: per-type card conservation against the
-/// printed deck, every seat's hand *size*, `opp_hand ⊇ certain`, ticket disjointness and
-/// counts, and exact reproduction of all public state.
+/// printed deck, every seat's hand *size*, `opp_hand ⊇ certain`, every ticket in exactly one
+/// place and every seat's ticket *count*, and exact reproduction of all public state.
+///
+/// What it cannot see is a leak: a sample holding an opponent's real tickets is consistent
+/// too. The tests below are what hold the sampler to dealing them again.
 pub fn assert_consistent(
     sample: &State,
     public: &State,
@@ -212,25 +262,32 @@ pub fn assert_consistent(
         }
     }
 
-    // 4. Tickets: disjoint across seats, and counts unchanged.
-    let mut seen = 0u32;
+    // 4. Tickets: how many a seat holds is public, which ones only for the observer's own.
     for p in 0..n {
-        if sample.tickets[p] != public.tickets[p] {
-            fail!("seat {p}'s tickets were resampled; ticket holdings are not resampled");
+        let (held, known) = (sample.tickets[p], public.tickets[p]);
+        if held.count_ones() != known.count_ones() {
+            fail!(
+                "seat {p} holds {} tickets in the sample, {} publicly",
+                held.count_ones(),
+                known.count_ones()
+            );
         }
-        if seen & sample.tickets[p] != 0 {
-            fail!("seat {p} holds a ticket another seat also holds");
+        if p == observer && held != known {
+            fail!("the observer's own tickets were dealt again");
         }
-        seen |= sample.tickets[p];
     }
-    let in_hands = seen.count_ones();
-    if in_hands + u32::from(sample.tdeck_len) + u32::from(sample.offer_len)
-        != board.n_tickets as u32
-    {
-        fail!(
-            "tickets leaked: {in_hands} held + {} in deck",
-            sample.tdeck_len
-        );
+    if usize::from(public.cur) == observer && sample.offer != public.offer {
+        fail!("the offer the observer is choosing from was dealt again");
+    }
+    // And each ticket is in exactly one place: a hand, the offer or the deck.
+    let in_hands = (0..n).flat_map(|p| sample.tickets_of(p));
+    let elsewhere = sample.offer.iter().chain(&sample.tdeck).copied();
+    let mut places = vec![0u32; board.n_tickets];
+    for ticket in in_hands.chain(elsewhere.filter(|&t| t != NO_TICKET)) {
+        places[usize::from(ticket)] += 1;
+    }
+    if let Some(ticket) = places.iter().position(|&count| count != 1) {
+        fail!("ticket {ticket} is in {} places", places[ticket]);
     }
 
     // 5. Every piece of public state reproduced exactly.
@@ -252,16 +309,22 @@ pub fn assert_consistent(
         sample.phase,
         sample.cur,
         sample.turn,
+        sample.draws_left,
         sample.final_left,
         sample.pass_streak,
+        sample.offer_len,
+        sample.tdeck_len,
     ) != (
         public.phase,
         public.cur,
         public.turn,
+        public.draws_left,
         public.final_left,
         public.pass_streak,
+        public.offer_len,
+        public.tdeck_len,
     ) {
-        fail!("a public turn counter changed");
+        fail!("a public counter changed");
     }
     Ok(())
 }
@@ -269,7 +332,7 @@ pub fn assert_consistent(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::RuleConfig;
+    use crate::config::{PHASE_TICKET_KEEP, RuleConfig};
     use crate::rng::{Part, stream};
     use crate::state::Game;
 
@@ -310,6 +373,137 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_sample_depends_only_on_what_the_observer_sees() {
+        // Deal the hidden things again, then sample both positions from the same stream. The
+        // two samples must be identical to the last byte, both decks' order and the next
+        // reshuffle's stream included.
+        let mut dealt_again = std::collections::BTreeSet::new();
+        for (map, seats) in [("usa", 2..=5), ("mini", 2..=4)] {
+            for (n, seed) in seats.flat_map(|n| (0..2u64).map(move |seed| (n, seed))) {
+                let game = Game::new(RuleConfig::new(map, n).unwrap()).unwrap();
+                let mut state = game.new_initial_state(seed);
+                let mut rng = stream(seed, &[Part::Str("sees")]);
+                while !state.is_terminal() {
+                    for observer in 0..n {
+                        let other = resample_from_infoset(&state, observer, &mut rng);
+                        let mut twin = rng;
+                        let sample = resample_from_infoset(&state, observer, &mut rng);
+                        let same = resample_from_infoset(&other, observer, &mut twin);
+                        assert_eq!(
+                            (sample.serialize(false), sample.seed),
+                            (same.serialize(false), same.seed),
+                            "{map} {n}P seed {seed} turn {}: seat {observer}'s sample reads \
+                             something hidden from it",
+                            state.turn
+                        );
+                        // Guard the guard: `other` must really differ in each hidden thing.
+                        let left =
+                            |s: &State| s.deck[s.deck_pos.into()..s.deck_len.into()].to_vec();
+                        dealt_again.extend(
+                            [
+                                ("hands", other.hand != state.hand),
+                                ("tickets", other.tickets != state.tickets),
+                                ("an offer", other.offer != state.offer),
+                                ("the deck", left(&other) != left(&state)),
+                                ("the ticket deck", other.tdeck != state.tdeck),
+                                ("the next reshuffle", other.rng != state.rng),
+                                ("the seed", other.seed != state.seed),
+                            ]
+                            .into_iter()
+                            .filter_map(|(what, changed)| changed.then_some(what)),
+                        );
+                    }
+                    let action = state.sample_legal(&mut rng).unwrap();
+                    state.step(action).unwrap();
+                }
+            }
+        }
+        assert_eq!(
+            dealt_again.len(),
+            7,
+            "only {dealt_again:?} were dealt again"
+        );
+    }
+
+    #[test]
+    fn every_unseen_card_and_ticket_is_equally_likely_in_every_hidden_place() {
+        // What the test above cannot see: something real that every sample keeps.
+        const SAMPLES: usize = 6000;
+        let observer = 0;
+        // Seat 1 drawing more tickets in mid-game, with cards drawn blind on both other seats.
+        // At the opening choice neither of them holds a ticket yet.
+        let state = (0..)
+            .flat_map(|seed| (0..150).map(move |steps| mid_game("usa", 3, seed, steps)))
+            .find(|s| {
+                (s.phase, s.cur, s.offer_len) == (PHASE_TICKET_KEEP, 1, 3)
+                    && s.unknown[1] > 3
+                    && s.unknown[2] > 3
+            })
+            .expect("an opponent with an offer open");
+        let k = state.board.n_card_types;
+        let unseen = state.unseen_counts(observer);
+        let unseen_cards: f64 = unseen.iter().map(|&c| f64::from(c)).sum();
+        let unseen_tickets =
+            state.board.n_tickets as f64 - f64::from(state.tickets[0].count_ones());
+
+        // Counts per hidden place: two hands, then the deck's next card; two ticket hands, the
+        // offer, then the ticket deck's next ticket.
+        let mut cards = vec![[0usize; 3]; k];
+        let mut tickets = vec![[0usize; 4]; state.board.n_tickets];
+        let mut rng = stream(1, &[Part::Str("uniform")]);
+        for _ in 0..SAMPLES {
+            let s = resample_from_infoset(&state, observer, &mut rng);
+            for (c, places) in cards.iter_mut().enumerate() {
+                for seat in [1, 2] {
+                    let blind = s.hand[seat * k + c] - s.certain[seat * k + c];
+                    places[seat - 1] += usize::from(blind);
+                }
+            }
+            cards[usize::from(s.deck[0])][2] += 1;
+            for seat in [1, 2] {
+                for t in s.tickets_of(seat) {
+                    tickets[usize::from(t)][seat - 1] += 1;
+                }
+            }
+            for t in s.offer {
+                tickets[usize::from(t)][2] += 1;
+            }
+            tickets[usize::from(s.tdeck[usize::from(s.tdeck_head)])][3] += 1;
+        }
+
+        let near = |got: usize, expected: f64, what: &str| {
+            assert!(
+                (got as f64 - expected).abs() <= 5.0 * expected.sqrt(),
+                "{what}: {got} times in {SAMPLES} samples, {expected:.0} expected"
+            );
+        };
+        let blind = [state.unknown[1], state.unknown[2], 1].map(f64::from);
+        for (c, places) in cards.iter().enumerate() {
+            for (place, (&got, size)) in places.iter().zip(blind).enumerate() {
+                let share = f64::from(unseen[c]) / unseen_cards;
+                near(
+                    got,
+                    SAMPLES as f64 * size * share,
+                    &format!("card {c}, place {place}"),
+                );
+            }
+        }
+        let held = [1, 2].map(|seat: usize| state.tickets[seat].count_ones());
+        let sizes = [held[0], held[1], 3, 1].map(f64::from);
+        for (t, places) in tickets.iter().enumerate() {
+            for (place, (&got, size)) in places.iter().zip(sizes).enumerate() {
+                let mine = state.tickets[observer] >> t & 1 == 1;
+                let expected = if mine {
+                    0.0
+                } else {
+                    SAMPLES as f64 * size / unseen_tickets
+                };
+                near(got, expected, &format!("ticket {t}, place {place}"));
             }
         }
     }
@@ -397,6 +591,35 @@ mod tests {
         assert!(
             assert_consistent(&discarded, &state, 0).is_err(),
             "a changed discard passed"
+        );
+
+        // One of the observer's tickets swapped for one of the opponent's.
+        let mut swapped = good.clone();
+        let (mine, theirs) = (swapped.tickets_of(0)[0], swapped.tickets_of(1)[0]);
+        for held in &mut swapped.tickets[..2] {
+            *held ^= 1 << mine | 1 << theirs;
+        }
+        assert!(
+            assert_consistent(&swapped, &state, 0).is_err(),
+            "the observer's tickets were changed and it passed"
+        );
+
+        // A ticket in the opponent's hand and in the ticket deck at once.
+        let mut doubled = good.clone();
+        doubled.tdeck[usize::from(doubled.tdeck_head)] = theirs;
+        assert!(
+            assert_consistent(&doubled, &state, 0).is_err(),
+            "a ticket in two places passed"
+        );
+
+        // The opponent holding one ticket more than everyone can count.
+        let mut richer = good.clone();
+        let head = usize::from(richer.tdeck_head);
+        richer.tickets[1] |= 1 << richer.tdeck[head];
+        richer.tdeck[head] = NO_TICKET;
+        assert!(
+            assert_consistent(&richer, &state, 0).is_err(),
+            "an extra ticket passed"
         );
 
         // Publicly-known cards taken away from an opponent.

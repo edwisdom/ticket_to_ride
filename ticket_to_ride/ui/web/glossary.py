@@ -53,7 +53,11 @@ TERMS = {
     "cards_held": "H1: cards of this colour already in hand.",
     "route_cars": "H1: train cars the kept tickets' routes need.",
     "policy": "A learned agent: the probability its policy gives this move. It plays the "
-    "most probable one.",
+    "most probable one, unless it looks ahead.",
+    "win_rate": "Look-ahead: the share of playouts won after this move, a draw counting half. "
+    "A playout deals the hidden cards and tickets again and lets the network play both sides "
+    "to the end. It is for comparing moves. As a chance of winning it is too high, because "
+    "tickets dealt at random seldom fit the other side's track.",
 }
 
 #: Inputs behind the terms, each in its own unit.
@@ -81,6 +85,9 @@ FACTS = {
     "ticket_points": "Points riding on the tickets this keep holds.",
     "added_cars": "Train cars this keep adds to the plan.",
     "logit": "A learned agent: the policy's raw score for this move, before the softmax.",
+    "policy": TERMS["policy"],
+    "mean_margin": "Look-ahead: the average final score difference over the playouts, in "
+    "points (positive: ahead). Too high in the same way as the win rate.",
 }
 
 #: Quantities of the whole decision.
@@ -104,6 +111,8 @@ CONTEXT = {
     "win_probability": "A learned agent: its value head's estimate of its chance to win from here.",
     "expected_margin": "A learned agent: its margin head's estimate of the final score "
     "difference, in points (positive: ahead).",
+    "playouts": "Look-ahead: how many times each move below was played out to the end, all of "
+    "them on the same redeals.",
 }
 
 #: Rules that rank a candidate.
@@ -121,6 +130,10 @@ RULES = {
     "keep_fewest_shortest": "H1: keep the fewest tickets allowed, the shortest routes.",
     "ticket_gate": "Too few trains left to take on new tickets.",
     "final_turn": "Its last turn: a card or ticket drawn now can never be used.",
+    "look_ahead_agrees": "No move won clearly more playouts than the network's own choice, so "
+    "it plays that.",
+    "look_ahead_overrules": "This move won clearly more playouts than the network's own "
+    "choice: at least 5 more in 100, and more than luck explains.",
 }
 
 

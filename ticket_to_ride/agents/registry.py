@@ -10,7 +10,9 @@ store, on the web server and on a leaderboard row:
 * `ppo:runs/x/checkpoints/best.pt` -- a learned agent (Phase 6): a checkpoint written by
   `ttr train`, played greedily on the CPU. Building one imports torch lazily, so nothing
   that only needs heuristics (the arena, the web server, `ttr --help`) ever pays for it
-  (PLAN.md §2, boundary 3). A checkpoint plays the board it was trained on.
+  (PLAN.md §2, boundary 3). A checkpoint plays the board it was trained on;
+* `look:runs/x/checkpoints/best.pt` -- the same checkpoint looking ahead late in the game
+  (`rl/lookahead.py`). Two-player checkpoints only.
 
 An agent's identity is what it plays, not what it is called: `(family, params_hash,
 behaviour_hash, checkpoint)`, the key of the results store (`eval/store.py`). So one bot is
@@ -25,12 +27,15 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import ttr_rust
 
 from ticket_to_ride.eval.lockstep import Player
 from ticket_to_ride.eval.store import AgentRow
+
+if TYPE_CHECKING:
+    from ticket_to_ride.rl.lookahead import LookAheadAgent
 
 #: Tiers `ttr_rust` knows, weakest first. Rust's list is the only one.
 TIERS = tuple(ttr_rust.tier_names())
@@ -42,8 +47,10 @@ ALIASES = {"random": "h0"}
 #: `ttr_rust.behaviour_hash`, not by this string.
 ANCHOR_FAMILY = "h3"
 
-#: Learned agents: `ppo:<checkpoint>`.
+#: Learned agents: `ppo:<checkpoint>`, and `look:<checkpoint>` for one that looks ahead.
 LEARNED = "ppo"
+LOOK_AHEAD = "look"
+LEARNED_FAMILIES = (LEARNED, LOOK_AHEAD)
 
 #: What each tier is, in a sentence, for anyone choosing an opponent.
 DESCRIPTIONS = {
@@ -63,6 +70,8 @@ DESCRIPTIONS = {
     "It also races for the longest route, against the longest trail on the board.",
     "h6": "H5 plus a network built for points: among the routes that would serve its "
     "tickets it prefers the long ones, which score far more per car.",
+    LOOK_AHEAD: "A trained network that looks ahead: once either side has 30 trains or fewer, "
+    "it plays its moves out to the end of the game, many times over, before it picks one.",
 }
 
 
@@ -133,7 +142,7 @@ class AgentSpec:
     @property
     def name(self) -> str:
         """What a person reads: `H3`, or `H3 (h3_v2)` for a tuned variant."""
-        base = self.family.upper()
+        base = "PPO + look-ahead" if self.family == LOOK_AHEAD else self.family.upper()
         if self.checkpoint:
             return f"{base} ({Path(self.checkpoint).stem})"
         if self.overrides:
@@ -147,7 +156,7 @@ class AgentSpec:
 
     @property
     def learned(self) -> bool:
-        return self.family == LEARNED
+        return self.family in LEARNED_FAMILIES
 
     @property
     def maps(self) -> tuple[str, ...] | None:
@@ -155,7 +164,7 @@ class AgentSpec:
         it was trained on."""
         if not self.learned:
             return None
-        return (_learned_facts(*_file_key(self.checkpoint))[2],)
+        return (_learned_facts(self.family, *_file_key(self.checkpoint))[2],)
 
     def identity(self) -> AgentRow:
         """The content address: what it plays, not where it came from.
@@ -165,7 +174,7 @@ class AgentSpec:
         player and an overwritten `best.pt` is a new one.
         """
         if self.learned:
-            params, behaviour, _ = _learned_facts(*_file_key(self.checkpoint))
+            params, behaviour, _ = _learned_facts(self.family, *_file_key(self.checkpoint))
             return AgentRow(
                 spec=self.text, family=self.family, params_hash=params, behaviour_hash=behaviour
             )
@@ -179,6 +188,8 @@ class AgentSpec:
 
     def build(self) -> Bot:
         """A fresh agent, ready for `begin_game`."""
+        if self.family == LOOK_AHEAD:
+            return _looking_ahead(self)
         if self.learned:
             path = _checkpoint(self)
             from ticket_to_ride.rl.agent import LearnedAgent  # noqa: PLC0415 -- torch, lazily
@@ -188,7 +199,9 @@ class AgentSpec:
 
     def player(self) -> Player:
         """What `eval/lockstep.py` seats: a tier name, which `VecEnv` plays inside Rust at
-        its default constants and agent seed 0, or a learned agent's batched policy."""
+        its default constants and agent seed 0, or a learned agent's policy."""
+        if self.family == LOOK_AHEAD:
+            return _looking_ahead(self)
         if self.learned:
             path = _checkpoint(self)
             from ticket_to_ride.rl.agent import load_policy  # noqa: PLC0415 -- torch, lazily
@@ -203,18 +216,18 @@ class AgentSpec:
 
 
 def parse_spec(text: str, seed: int = 0) -> AgentSpec:
-    """`h3`, `h3@path.toml`, or `ppo:path`."""
-    if text.startswith(f"{LEARNED}:"):
-        checkpoint = text.partition(":")[2]
+    """`h3`, `h3@path.toml`, `ppo:path`, or `look:path`."""
+    family, colon, checkpoint = text.partition(":")
+    if colon and family in LEARNED_FAMILIES:
         if not checkpoint:
-            raise ValueError(f"{text!r} names no checkpoint; write {LEARNED}:path/to/weights.pt")
-        return AgentSpec(text=text, family=LEARNED, checkpoint=checkpoint, seed=seed)
+            raise ValueError(f"{text!r} names no checkpoint; write {family}:path/to/weights.pt")
+        return AgentSpec(text=text, family=family, checkpoint=checkpoint, seed=seed)
     name, _, path = text.partition("@")
     name = ALIASES.get(name, name)
     if name not in TIERS:
         raise ValueError(
-            f"unknown agent {name!r}; available: {sorted((*TIERS, *ALIASES))} "
-            f"or {LEARNED}:<checkpoint>"
+            f"unknown agent {name!r}; available: {sorted((*TIERS, *ALIASES))}, "
+            f"{LEARNED}:<checkpoint> or {LOOK_AHEAD}:<checkpoint>"
         )
     overrides: dict[str, Any] = {}
     if path:
@@ -241,6 +254,13 @@ def _checkpoint(spec: AgentSpec) -> str:
     return spec.checkpoint
 
 
+def _looking_ahead(spec: AgentSpec) -> LookAheadAgent:
+    path = _checkpoint(spec)
+    from ticket_to_ride.rl.lookahead import LookAheadAgent  # noqa: PLC0415 -- torch, lazily
+
+    return LookAheadAgent(path)
+
+
 def _file_key(path: str | None) -> tuple[str, int, int]:
     """A checkpoint file as a cache key: rewriting it in place is a new key."""
     assert path is not None
@@ -252,10 +272,10 @@ def _file_key(path: str | None) -> tuple[str, int, int]:
 
 
 @cache
-def _learned_facts(path: str, mtime_ns: int, size: int) -> tuple[str, str, str]:  # noqa: ARG001 -- cache key
-    """`(params_hash, behaviour_hash, map)` of a checkpoint. torch is imported here and
-    nowhere above, so loading the registry -- and everything that only plays heuristics --
-    never imports it."""
-    from ticket_to_ride.rl.agent import fingerprint  # noqa: PLC0415 -- torch, lazily
+def _learned_facts(family: str, path: str, mtime_ns: int, size: int) -> tuple[str, str, str]:  # noqa: ARG001 -- cache key
+    """`(params_hash, behaviour_hash, map)` of a checkpoint played as `family`. torch is
+    imported here and nowhere above, so loading the registry -- and everything that only
+    plays heuristics -- never imports it."""
+    from ticket_to_ride.rl import agent, lookahead  # noqa: PLC0415 -- torch, lazily
 
-    return fingerprint(path)
+    return (lookahead if family == LOOK_AHEAD else agent).fingerprint(path)

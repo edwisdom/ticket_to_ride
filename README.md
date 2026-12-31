@@ -168,6 +168,7 @@ make tb                                                    # TensorBoard over ru
 uv run ttr panel runs/<run>/checkpoints/best.pt            # rating against H3, H5 and H6
 uv run ttr arena --agents h3,h5,h6,ppo:runs/<run>/checkpoints/best.pt --blocks 500
 uv run ttr serve --agents h1,h2,h3,h4,h5,h6,ppo:runs/<run>/checkpoints/best.pt
+uv run ttr serve --agents h6,look:runs/<run>/checkpoints/best.pt    # looking ahead: stronger
 ```
 
 Each run gets its own directory under `runs/`: the manifest (git sha and dirty flag,
@@ -182,6 +183,9 @@ trained only against it joins -- its score is the agent's approximate exploitabi
 few million steps the agent plays H3, H5 and H6 on fixed seed blocks, both seatings, and
 reads a rating on the scale above. `ppo:<checkpoint>` plays greedily on the CPU anywhere a
 heuristic does: in the arena, on the leaderboard, and across the table in `ttr serve`.
+`look:<checkpoint>` is the same network looking ahead (`rl/lookahead.py`, two players only):
+once either side has 30 trains or fewer it plays its moves out to the end of the game before
+it picks one, which takes it up to a second.
 
 ### On Modal
 

@@ -23,7 +23,7 @@ from functools import cache
 import numpy as np
 import ttr_rust
 
-from ticket_to_ride.eval.lockstep import BatchPolicy, Played, Player, play_lineup, play_lineups
+from ticket_to_ride.eval.lockstep import Played, Player, Policy, play_lineup, play_lineups
 from ticket_to_ride.eval.stats import (
     block_pair_matrix,
     bootstrap_elo,
@@ -120,7 +120,7 @@ def versus(played: Played, label: str, resamples: int = 1000) -> Versus:
 
 
 def head_to_head(
-    policy: BatchPolicy,
+    policy: Policy,
     opponent: Player,
     label: str,
     map_name: str = "usa",
@@ -135,7 +135,7 @@ def head_to_head(
 
 
 def evaluate(
-    policy: BatchPolicy,
+    policy: Policy,
     map_name: str = "usa",
     *,
     panel: Sequence[str] = PANEL,

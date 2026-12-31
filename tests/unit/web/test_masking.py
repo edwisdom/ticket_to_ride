@@ -2,16 +2,14 @@
 
 **The exact form of §12's "perfect test":** on real positions, a seat's view of a state
 equals its view of `resample_from_infoset(seat)` of that state -- which keeps everything the
-seat can see and redeals everything it cannot (opponents' blind-drawn cards, the deck). A
-view that read any hidden card would differ.
-
-The sampler keeps ticket holdings and the ticket deck as they are (`ttr_core::resample`),
-so it cannot catch an opponent's tickets or offer leaking; those are asserted directly.
+seat can see and redeals everything it cannot (opponents' blind-drawn cards, their tickets
+and open offer, both decks). A view that read any of it would differ.
 """
 
 from __future__ import annotations
 
 import json
+from collections import Counter
 
 import pytest
 import ttr_rust
@@ -43,7 +41,7 @@ def _positions(map_name: str, count: int):  # noqa: ANN202 -- a generator of tup
 
 @pytest.mark.parametrize("map_name", ["usa", "mini"])
 def test_a_seat_sees_only_its_information_set(map_name: str) -> None:
-    redealt = 0
+    redealt: Counter[str] = Counter()
     for game, state, seed, index in _positions(map_name, POSITIONS):
         for seat in range(2):
             rng = ttr_rust.Rng.stream(seed, "masking", index, seat)
@@ -53,22 +51,17 @@ def test_a_seat_sees_only_its_information_set(map_name: str) -> None:
                 f"{map_name} seed {seed} position {index}: seat {seat}'s view reads hidden state"
             )
             assert views.legal(game, sample, seat) == views.legal(game, state, seat)
-            # Guard the guard: the resample must actually have redealt something, or the
-            # comparison above proves nothing.
-            redealt += views.view(sample, None) != views.view(state, None)
-    assert redealt > POSITIONS, f"only {redealt} of {2 * POSITIONS} resamples changed anything"
-
-
-@pytest.mark.parametrize("map_name", ["usa", "mini"])
-def test_an_opponents_hand_tickets_and_offer_never_appear(map_name: str) -> None:
-    for _, state, _, _ in _positions(map_name, 300):
-        for seat in range(2):
-            view = views.view(state, seat)
-            opponent = view.seats[1 - seat]
-            assert opponent.hand is None and opponent.tickets is None
-            assert view.deck_cards is None, "the deck's composition is not a seat's to see"
-            if state.current_player() != seat:
-                assert view.offer is None, "an opponent's offer leaked"
+            # Guard the guard: the comparison above proves nothing about a hidden thing the
+            # resample left as it was.
+            real, dealt = views.view(state, None), views.view(sample, None)
+            theirs, theirs_dealt = real.seats[1 - seat], dealt.seats[1 - seat]
+            redealt["hand"] += theirs_dealt.hand != theirs.hand
+            redealt["tickets"] += theirs_dealt.tickets != theirs.tickets
+            redealt["deck"] += dealt.deck_cards != real.deck_cards
+            redealt["offer"] += dealt.offer != real.offer
+    # An opponent has an offer open at about one position in forty.
+    assert redealt.pop("offer") > POSITIONS / 40, "too few open offers were redealt"
+    assert len(redealt) == 3 and min(redealt.values()) > POSITIONS, redealt
 
 
 @pytest.mark.parametrize("map_name", ["usa", "mini"])

@@ -427,21 +427,36 @@ outrank a rule. A `debug_assert` guards it, and H1's behaviour hash would move.
 
 ### A seat view can be resample-tested only where the sampler resamples
 
-The masking test compares a seat's view of a position with its view of
-`resample_from_infoset(seat)` of it. The sampler redeals hidden cards and the deck, but
-keeps every seat's tickets and any open offer as they are (`ttr_core::resample`), so an
-opponent's tickets or offer leaking into a view would pass that test. Those are asserted
-directly (`tests/unit/web/test_masking.py`); a new hidden field needs the same.
+The masking test (`tests/unit/web/test_masking.py`) compares a seat's view of a position with
+its view of `resample_from_infoset(seat)` of it, so a hidden thing the sampler leaves alone can
+leak into a view and pass. Tickets and open offers were such things until 2026-12-30. The
+sampler deals everything hidden again now, and the test counts that each kind of thing really
+changed. A new hidden field has to be dealt again in `ttr_core::resample` and counted there.
 
-### Playing on from `resample_from_infoset` cheats: it keeps the other side's real tickets
+### Playing on from `resample_from_infoset` cheats if it keeps anything real
 
-The sampler redeals cards, not tickets (above), so a search built on it plays against an opponent
-whose tickets it knows, and nothing looks broken. It just looks too good: on USA with two players,
-look-ahead from 20 trains scored 0.850 against the plain agent that way and 0.583 with the tickets
-dealt again too. Judging moves in finished games went wrong the same way, with about twice as many
-clear mistakes and far bigger ones. **Not fixed in the engine yet.** The redeal that hides tickets
-is a trial patch, `runs/2026-12-30-first-games/look-ahead-engine.patch` (not in git; WORKLOG,
-2026-12-30), and it has to land before any search does.
+**Fixed on 2026-12-30.** The sampler used to deal the cards again and keep every opponent's real
+tickets, so a search built on it played against an opponent whose tickets it knew, and nothing
+looked broken. It just looked too good: on USA with two players, look-ahead from 20 trains scored
+0.850 against the plain agent that way and 0.583 with the tickets dealt again too. Judging moves
+in finished games went wrong the same way, with about twice as many clear mistakes and far bigger
+ones. Every sample also carried a copy of the game's own reshuffle stream, so a playout that
+outlasted the deck saw the discard come back in its real order.
+
+Opponents' tickets and open offers, the ticket deck and the next reshuffle are dealt again now.
+`assert_consistent` cannot see a leak, because the real position is consistent with itself. Two
+tests in `resample.rs` can: `a_sample_depends_only_on_what_the_observer_sees`, and
+`every_unseen_card_and_ticket_is_equally_likely_in_every_hidden_place`. If a search ever looks
+too good, look here first.
+
+### A playout's win rate is not a chance of winning
+
+The redeal gives the other side random tickets, and those seldom fit the track it has built, so
+playouts make it look worse off than it is. At 538 late positions of the plain agent against itself
+they gave the side to move 0.83 and +24 points, where the games gave it 0.50 and 0. With the real
+tickets kept it was 0.54 and +3, so the tickets are nearly all of it. Moves tried on the same redeals
+share most of the error: compare them with each other, and don't quote the number itself. Near 1 the
+comparison goes blind too, because a move that wins 0.96 of its playouts cannot be beaten by 0.05.
 
 ### A one-block bootstrap is a point, not an interval
 

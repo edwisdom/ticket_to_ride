@@ -6,12 +6,14 @@ such lineups on the arena's own schedule -- seed block `seed_root + b`, every ro
 rotation `r` seating lineup entry `i` at seat `(i + r) % P` -- with one `VecEnv` per
 rotation, all stepped together. Each learned agent sees **one batch per step** across every
 lineup, rotation and block, and scripted seats move inside Rust between batches, so Python
-never loops over games. Each game is recorded by the arena's own code (`VecEnv.outcomes`,
+never loops over games. (One that searches is handed the positions instead, and that is a
+loop: `PositionPolicy`.) Each game is recorded by the arena's own code (`VecEnv.outcomes`,
 which is `arena::outcome`), so the results go into the store exactly as heuristic matches
 do, and a learned agent's ratings sit on the same scale.
 
 `eval/` does not import `rl/` (PLAN.md §2, boundary 3): a learned player is anything with
-an `act_batch` method, which is what `agents/registry.py` builds for a `ppo:` spec.
+an `act_batch` or an `act_positions` method, which is what `agents/registry.py` builds for a
+`ppo:` or a `look:` spec.
 
 A scripted seat here is a tier at its default constants and agent seed 0, which is what
 `VecEnv.assign` plays; a lineup naming a tuned heuristic (`h3@file.toml`) goes to the arena.
@@ -61,8 +63,20 @@ class BatchPolicy(Protocol):
     def act_batch(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray: ...
 
 
+@runtime_checkable
+class PositionPolicy(Protocol):
+    """A learned player that plays on from the positions themselves: one action for each, with
+    the seed of the game it is in, as `Bot.begin_game` gets it."""
+
+    def act_positions(
+        self, states: Sequence[ttr_rust.State], game_ids: Sequence[int]
+    ) -> Sequence[int]: ...
+
+
+type Policy = BatchPolicy | PositionPolicy
+
 #: A lineup entry: a tier name, played inside Rust, or a learned policy.
-type Player = str | BatchPolicy
+type Player = str | Policy
 
 
 @dataclass(frozen=True)
@@ -121,9 +135,7 @@ def play_lineups(
     while asks := _asks(tables, lineups, policies):
         actions = {id(table): np.zeros(blocks, dtype=np.int64) for table in tables}
         for key, wanted in asks.items():
-            obs = np.concatenate([t.obs[rows] for t, rows in wanted])
-            mask = np.concatenate([t.mask[rows] for t, rows in wanted])
-            chosen = np.asarray(policies[key].act_batch(obs, mask), dtype=np.int64)
+            chosen = _decide(policies[key], wanted)
             start = 0
             for table, rows in wanted:
                 actions[id(table)][rows] = chosen[start : start + len(rows)]
@@ -171,7 +183,7 @@ def _table(
 def _asks(
     tables: list[_Table],
     lineups: Sequence[Sequence[Player]],
-    policies: dict[int, BatchPolicy],
+    policies: dict[int, Policy],
 ) -> dict[int, list[tuple[_Table, np.ndarray]]]:
     """Which rows each learned policy must decide this step: `(table, env indices)` lists,
     empty once every game is over."""
@@ -192,6 +204,20 @@ def _asks(
             rows = np.flatnonzero(live & (entries == entry))
             asks.setdefault(id(player), []).append((table, rows))
     return asks
+
+
+def _decide(policy: Policy, wanted: list[tuple[_Table, np.ndarray]]) -> np.ndarray:
+    """`policy`'s action for every row it was asked for, in order."""
+    if isinstance(policy, PositionPolicy):
+        states, game_ids = [], []
+        for table, rows in wanted:
+            seeds = table.env.seeds
+            states += [table.env.state(row) for row in rows.tolist()]
+            game_ids += [seeds[row] for row in rows.tolist()]
+        return np.asarray(policy.act_positions(states, game_ids), dtype=np.int64)
+    obs = np.concatenate([t.obs[rows] for t, rows in wanted])
+    mask = np.concatenate([t.mask[rows] for t, rows in wanted])
+    return np.asarray(policy.act_batch(obs, mask), dtype=np.int64)
 
 
 def play_lineup(

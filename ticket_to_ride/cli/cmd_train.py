@@ -1,4 +1,4 @@
-"""`ttr train` and `ttr panel`: PPO training (Phase 6) and a checkpoint's panel rating.
+"""`ttr train` and `ttr panel`: PPO training (Phase 6) and a learned agent's panel rating.
 
 torch is imported inside the commands, never at module level, so `ttr --help` stays instant
 and everything else works without the `rl` extra.
@@ -8,6 +8,7 @@ and everything else works without the `rl` extra.
     ttr train --name probe --opponents frozen:runs/<run>/checkpoints/best.pt --steps 30000000
     ttr train --resume runs/<run>
     ttr panel runs/<run>/checkpoints/best.pt --blocks 1000
+    ttr panel look:runs/<run>/checkpoints/best.pt --blocks 100
     ttr league --dir runs/league1 --init <checkpoint> --population <a>,<b> --holdout <c>
 """
 
@@ -21,6 +22,8 @@ from typing import Annotated
 import typer
 from rich.console import Console
 from rich.table import Table
+
+from ticket_to_ride.agents.registry import LEARNED, LEARNED_FAMILIES, parse_spec
 
 
 def train_command(
@@ -73,7 +76,9 @@ def train_command(
 
 
 def panel_command(
-    checkpoint: Annotated[str, typer.Argument(help="A checkpoint written by `ttr train`.")],
+    agent: Annotated[
+        str, typer.Argument(help="A checkpoint written by `ttr train`, or look:<checkpoint>.")
+    ],
     blocks: Annotated[int, typer.Option("--blocks", help="Seed blocks per opponent.")] = 1000,
     seed_root: Annotated[
         int, typer.Option("--seed-root", help="Block seeds are seed-root + i.")
@@ -85,25 +90,27 @@ def panel_command(
         str, typer.Option("--panel", help="Comma-separated tiers; must include h3.")
     ] = "h3,h5,h6",
 ) -> None:
-    """Rate a checkpoint against a panel of heuristics, both seatings of every block.
+    """Rate a learned agent against a panel of heuristics, both seatings of every block.
 
     Nothing is recorded: `ttr arena --agents h3,...,ppo:<checkpoint>` puts a learned agent
     on the leaderboard.
     """
     from ticket_to_ride.eval.panel import evaluate  # noqa: PLC0415
-    from ticket_to_ride.rl.agent import load_policy  # noqa: PLC0415 -- torch, lazily
 
-    policy, payload = load_policy(checkpoint)
+    named = agent.partition(":")[0] in LEARNED_FAMILIES
+    spec = parse_spec(agent if named else f"{LEARNED}:{agent}")
+    policy = spec.player()
+    assert spec.maps is not None and not isinstance(policy, str)
     result = evaluate(
         policy,
-        payload["contract"]["map_name"],
+        spec.maps[0],
         panel=[t.strip() for t in against.split(",") if t.strip()],
         seed_root=seed_root,
         blocks=blocks,
         panel_blocks=panel_blocks,
     )
     console = Console()
-    table = Table(title=f"{checkpoint}: {result.elo:.0f} [{result.lo:.0f}, {result.hi:.0f}]")
+    table = Table(title=f"{agent}: {result.elo:.0f} [{result.lo:.0f}, {result.hi:.0f}]")
     for column in ("opponent", "score", "95% CI", "win rate", "margin", "games"):
         table.add_column(column, justify="right")
     for v in result.versus:
