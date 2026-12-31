@@ -16,7 +16,7 @@ version beats the plain agent about two games in three, with no new training.
 
 So search moves from last to first:
 
-1. **Build look-ahead into the agent.** Then you play that one.
+1. **Build look-ahead into the agent.** A separate session is on it now. Then you play that one.
 2. **Teach it to guess your tickets.** Knowing them would be worth more than looking ahead is.
 3. **Train again, twice as long, with a new seed.** One long night, whenever the laptop is free.
 
@@ -73,6 +73,11 @@ I replayed that moment 250 times with the hidden cards dealt again:
 
 With the cards as they really lay, the block wins the game 96 to 76.
 
+**Your reading of it was right for H6 and wrong for this agent.** You told me you were playing
+quickly, watching how fast it ran out of trains, and took it to be laying the last ones for points.
+H6 does play that way: once down to 8 trains, it joins two pieces of its track 4% of the time. This
+agent does so 37% of the time. When it gets that low, the map is worth a look.
+
 **The agent has the same blind spot.** In your seat it would never have made that block, and it left
 its own gap open for ten turns. My guess is that self-play won't fix this by itself: against itself
 it blocks only about once in two games, so a gap seldom gets punished.
@@ -110,7 +115,8 @@ yet. Building it means:
 which plays differently, it changed few moves and I couldn't measure a gain (88.5% with it, 86%
 without). You play differently too. That makes your games the real test.
 
-I'd save your next games for this version. **What ten games can say:** if you win eight or more, it
+I'd save your next games for this version, and take your time over them in a full browser window,
+since a narrow one makes the map small. **What ten games can say:** if you win eight or more, it
 isn't there yet. If you win two or fewer, it's probably better than you. In between we'd need more.
 
 ### 2. Teach it to guess the other side's tickets
@@ -151,21 +157,39 @@ how it might learn to block.
 - **Beat strong people, not bots.** Partway through the night the agent rated 1985, no higher than
   October's best, while beating them 95% of the time. Ratings against the scripted bots stopped
   measuring strength some time ago.
+- **Beat people who are trying.** Your two games were quick ones, so they say even less than two
+  careful games would. The games that count should be played slowly.
 - **Fix the number of games in advance.** To show it's better than even, we'd need about 170
   games if it truly wins 60%, about 40 at 70%, and about 20 at 80%. (That allows a 5% risk of
   a false claim and a 20% risk of missing a real edge.)
 
 ## Questions for you
 
-1. On turn 61, did you see that the agent needed Salt Lake City? Do you usually block?
-2. Would you play about ten games against the look-ahead version?
-3. Can training have the laptop for twelve hours one night? If not, when would you pay for a GPU?
-4. Are you happy to drop "draws extra tickets" from the finish line?
-5. Who should it have to beat? You, a top-ranked online player, several of them?
+1. Would you play about ten games against the look-ahead version, at your own pace?
+2. Can training have the laptop for twelve hours one night? If not, when would you pay for a GPU?
+3. Are you happy to drop "draws extra tickets" from the finish line?
+4. Who should it have to beat? You, a top-ranked online player, several of them?
+
+## To start the games again
+
+Run these from this worktree. Yours, at http://localhost:8000:
+
+```bash
+uv run ttr serve --agents ppo:runs/champions/self-play-night.pt,h6,h5,h3
+```
+
+Your friend's, at http://localhost:8001, with only the trained agent and a separate record of games:
+
+```bash
+uv run ttr serve --port 8001 --db runs/play-friends.db --agents ppo:runs/champions/self-play-night.pt
+```
+
+Both can be reached only from this laptop. Adding `--host 0.0.0.0` opens one to everyone on the same
+Wi-Fi, with no password.
 
 ## Keep these files safe
 
-The night's agent, your games against it, a copy of October's runs and a copy of your nine games
-against H6 are all in one git-ignored folder: `runs/` in the worktree
-`.claude/worktrees/eager-driscoll-1a583f`. Cleaning up that worktree would delete them. I'd move them
-into `runs/` in the main checkout.
+The night's agent, your games against it, your friend's games, a copy of October's runs and a copy
+of your nine games against H6 are all in one git-ignored folder: `runs/` in the worktree
+`.claude/worktrees/eager-driscoll-1a583f`. Cleaning up that worktree would delete them. I'd move
+them into `runs/` in the main checkout.

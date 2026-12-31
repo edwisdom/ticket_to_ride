@@ -59,6 +59,16 @@ Duluth–Houston, a swing of 36 points before counting the claim itself. The two
 Lake City were already the agent's best moves on turns 52 and 54, and Edwin's best to take away on
 turns 53 and 55.
 
+Edwin hadn't looked at the agent's routes. They were playing quickly, watching how fast it ran out
+of trains, and took it to have connected everything and to be laying the last ones for points. That
+is a fair reading of H6 and not of this agent. After first reaching 8 trains or fewer:
+
+| | seats | joins two pieces of its track | finishes a ticket |
+| --- | --- | --- | --- |
+| H6, against the agent | 156 | 4% | 8% |
+| the agent, against H6 | 400 | 37% | 24% |
+| the agent, against itself | 1,569 | 33% | 24% |
+
 In game 1 the agent's biggest mistake was its opening choice. It kept Montreal–New Orleans and
 Oklahoma City–Sault St. Marie (0.28) over Montreal–New Orleans and Boston–Miami (0.53; 800 redeals,
 ± 0.02).
@@ -90,6 +100,13 @@ agent:
 - **The night's agent is easier to beat than its five challengers suggested.** They reached 0.491
   at best. It still meets the letter of PLAN.md §14.3's exploiter test, but that test missed this.
 - About 0.8 s a decision on one core.
+
+### A server for a visitor
+
+The lobby assumed H3 was on offer, so a server started with only the night's agent opened with no
+bot selected and refused to start a game. It now falls back to the first bot the server offers. A
+friend of Edwin's plays on port 8001 with a separate store, `runs/play-friends.db`, so their games
+stay apart from Edwin's.
 
 **Files.** `runs/2026-12-30-first-games`: scripts, output, a copy of both games, and
 `look-ahead-engine.patch`, the redeal that hides tickets.

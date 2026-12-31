@@ -192,6 +192,12 @@ run kept them. Judged by its ten-minute version, the idea would have been droppe
 - **Edwin and the night's agent have won one game each** (Dec 30): 129 to 89, then 94 to 100. Edwin
   finished all five tickets, the agent two of four. The agent outscored Edwin on routes both times.
   The longest route went to the winner both times, once by a single train.
+- **Edwin watched the race, not the map.** They took an opponent low on trains to be finished
+  connecting and just laying track for points. That's right for H6: once down to 8 trains, it joins
+  two pieces of its track 4% of the time. The night's agent does so 37% of the time. A habit learned
+  from one bot can cost you against another.
+- **Those two games were quick ones,** so they undersell Edwin. For the claim we want, people have
+  to be playing carefully, on a board big enough to read.
 
 ## The offer nobody showed (found Dec 29)
 
@@ -281,6 +287,9 @@ drew a ticket instead, the agent joined its halves on the next turn, and it won 
 **How we found it.** We replayed the position hundreds of times with the hidden cards dealt again,
 trying every legal move. Taking the route won 94% of the time and drawing a ticket 52%. With the
 cards as they really lay, Edwin would have won 96 to 76.
+
+**Why Edwin missed it.** Edwin wasn't looking there. They were playing quickly and watching how fast
+the agent ran out of trains, and assumed its track was already connected. See "About people".
 
 **Why it matters.** The agent doesn't know this move exists. Asked to play Edwin's seat, it gives
 the block no real chance (about 10⁻²¹), and it left its own gap open for ten turns. In self-play
@@ -372,7 +381,8 @@ We have found no published claim of a superhuman Ticket to Ride bot, after one s
 
 - What brought the tickets: the slow fade, the longer run, the visible offer, or luck?
 - How much do two runs differ by luck alone? Every setting so far has been run once.
-- How good is the night's agent against a strong person? Two games with Edwin can't say.
+- How good is the night's agent against a strong person who is taking their time? Two quick games
+  with Edwin can't say.
 - Does look-ahead still help against someone whose habits it can't predict?
 - Can the network learn to guess the other side's tickets, and how much of the 85% would that buy?
 - What limits it now: the training time, the schedule, the size of the network?
