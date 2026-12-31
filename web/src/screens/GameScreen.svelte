@@ -145,18 +145,6 @@
           onclose={() => (picking = null)}
         />
       {/if}
-      {#if keeps.length && view.offer}
-        {#key view.ply}
-          <TicketOffer
-            {model}
-            offer={view.offer}
-            {keeps}
-            opening={view.phase === 'initial_tickets'}
-            onkeep={act}
-            onhoverticket={(c) => (pointing = c)}
-          />
-        {/key}
-      {/if}
       {#if session.over && showOver}
         <div class="over panel">
           <header><h3>Final scores</h3><button class="quiet close" onclick={() => (showOver = false)}>Close</button></header>
@@ -171,6 +159,20 @@
         </div>
       {/if}
     </div>
+
+    {#if keeps.length && view.offer}
+      {#key view.ply}
+        <TicketOffer
+          game={id}
+          {model}
+          offer={view.offer}
+          {keeps}
+          opening={view.phase === 'initial_tickets'}
+          onkeep={act}
+          onhoverticket={(c) => (pointing = c)}
+        />
+      {/key}
+    {/if}
 
     {#snippet seats(list: SeatView[], board: BoardModel)}
       {#each list as seat (seat.seat)}
@@ -270,8 +272,10 @@
     padding: 40px;
   }
   .game {
+    /* The side column's width, and the ticket box's: that is how it opens clear of the map. */
+    --side: 360px;
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 360px;
+    grid-template-columns: minmax(0, 1fr) var(--side);
     grid-template-rows: auto minmax(0, 1fr) auto;
     grid-template-areas:
       'status side'
@@ -282,7 +286,7 @@
     height: calc(100vh - 44px);
   }
   .game.watching {
-    grid-template-columns: minmax(0, 1fr) 420px;
+    --side: 420px;
     grid-template-areas:
       'status side'
       'board side'
