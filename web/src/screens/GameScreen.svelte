@@ -120,6 +120,21 @@
         {/each}
       </div>
     </div>
+    <!-- It floats in the window, so the grid holds no place for it. -->
+    {#if keeps.length && view.offer}
+      {#key view.ply}
+        <TicketOffer
+          game={id}
+          map={() => document.querySelector('.board-fit')}
+          {model}
+          offer={view.offer}
+          {keeps}
+          opening={view.phase === 'initial_tickets'}
+          onkeep={act}
+          onhoverticket={(c) => (pointing = c)}
+        />
+      {/key}
+    {/if}
 
     <div class="board-area">
       <div class="board-fit">
@@ -145,18 +160,6 @@
           onpick={act}
           onclose={() => (picking = null)}
         />
-      {/if}
-      {#if keeps.length && view.offer}
-        {#key view.ply}
-          <TicketOffer
-            {model}
-            offer={view.offer}
-            {keeps}
-            opening={view.phase === 'initial_tickets'}
-            onkeep={act}
-            onhoverticket={(c) => (pointing = c)}
-          />
-        {/key}
       {/if}
       {#if session.over && showOver}
         <div class="over panel">

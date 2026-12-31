@@ -145,6 +145,42 @@ map did not show at all; now it does, with names of 6 px. Not tried on a real ph
 
 ---
 
+## 2026-12-30 — The ticket box opens beside the map, and can be moved
+
+Edwin could not look at the board while choosing tickets, because the box lay on it. It now opens
+in the corner of the window where it hides the least of the map, and its header drags it anywhere
+in the window, by mouse or touch.
+
+| window | map hidden before | now | what the box covers instead |
+| --- | --- | --- | --- |
+| 1500 × 900 | 24% | 0 | most of the log |
+| 930 × 800 | 87% | 0 | the log and the last lines of "On the table" |
+| 768 × 1024 | 96% | 0 | part of the log |
+
+- **It measures the map and knows nothing of the layout** (`web/src/game/placement.ts`, with
+  tests), because the layout was being rebuilt at the same time. Four corners are enough to look
+  at: no other spot in the window hides less. The bottom right one goes first, and gives way only
+  to one that hides a hundredth of the map less. With the map moved by hand to the right or to the
+  bottom of the page, the box opened across from it.
+- **Once moved, it stays where the player put it**, or as near to that as keeps all of it in the
+  window. A smaller window brings it along, and a larger one gives it its place back. The tab keeps
+  the spot for the rest of the game, through a reload.
+- **One box for every size**, with two tickets to a row and the buttons in the fourth place. The
+  tickets shrink in a narrow window. With one to a row the box grew tall there, and in the new
+  layout hid 39% of the map at 375 × 667. What does not fit scrolls: all three tickets and both
+  buttons stay in reach down to 300 × 180.
+- **The header cancels its own press, and has to.** Pulled quickly off the top bar, the box
+  uncovered the "Play" link, and Chrome dragged that link instead: it looks for something to drag
+  where the button went down, after the box has left.
+
+Checked by playing: opening tickets and a later draw at each width, dragged by mouse and by touch
+emulation in Chrome, and at 930 by mouse in WebKit, Safari's engine. Not tried on a real phone or
+tablet. The same games pass with the new layout merged in (`f5e43f8`), where the box hides none of
+the map at 15 of 17 window sizes, upright phones included. The other two are 700 × 600, with 2%
+hidden, and 667 × 375, with 80%: that layout leaves the map only 130 px wide there.
+
+---
+
 ## 2026-12-30 — The first games against a person, and a test of look-ahead
 
 Edwin played the night's agent twice and each won once. The game the agent won turned on a gap in
