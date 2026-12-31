@@ -186,6 +186,7 @@
             player={summary.seats.find((s) => s.seat === seat.seat)?.player}
             current={view.current === seat.seat && !session.over}
             final={session.over?.scores[seat.seat]}
+            lines
             onhoverticket={(c) => (pointing = c)}
           />
         {/each}
@@ -389,6 +390,12 @@
     min-height: 100px;
     padding: 8px 10px;
     overflow-y: auto;
+  }
+  /* On a phone the whole column scrolls, so there the hand and its tickets show in full. */
+  @media (max-width: 760px) {
+    .panels .mine {
+      flex: none;
+    }
   }
   .panels :global(.market) {
     order: 3;

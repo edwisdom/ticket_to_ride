@@ -20,9 +20,11 @@
     mine?: boolean;
     /** Its final score, once the game is over. */
     final?: Score;
+    /** Its tickets are a line each: the panel lies under the big map, and every bit of height counts. */
+    lines?: boolean;
     onhoverticket?: (cities: [string, string] | null) => void;
   }
-  let { model, seat, player, current = false, mine = false, final, onhoverticket }: Props = $props();
+  let { model, seat, player, current = false, mine = false, final, lines = false, onhoverticket }: Props = $props();
 
   const color = $derived(seatColor(seat.seat));
 </script>
@@ -53,7 +55,7 @@
       <div class="line"><span class="what">Hand</span><CardChips kinds={model.cardKinds} counts={seat.hand} /></div>
     {/if}
     {#if seat.tickets}
-      <div class="tickets"><TicketList {model} tickets={seat.tickets} onpoint={onhoverticket} /></div>
+      <div class="tickets"><TicketList {model} tickets={seat.tickets} {lines} onpoint={onhoverticket} /></div>
     {/if}
   </div>
 </section>

@@ -4,6 +4,7 @@
 -->
 <script lang="ts">
   import type { Layout } from '../board/layout';
+  import TicketMap from './TicketMap.svelte';
 
   interface Props {
     layout: Layout;
@@ -14,29 +15,6 @@
     onhover?: (cities: [string, string] | null) => void;
   }
   let { layout, a, b, points, width = 180, onhover }: Props = $props();
-
-  const uid = `ticket-${Math.random().toString(36).slice(2, 8)}`;
-  const [W, H] = $derived(layout.size);
-  const s = $derived(layout.square);
-  // The small map shows the board's map area, fitted into the stub's window.
-  const win = { x: 8, y: 8, w: 104, h: 70 };
-  const k = $derived(Math.min(win.w / (W - 2 * s), win.h / (H - 2 * s)));
-  const ox = $derived(win.x + (win.w - (W - 2 * s) * k) / 2 - s * k);
-  const oy = $derived(win.y + (win.h - (H - 2 * s) * k) / 2 - s * k);
-  const city = (name: string) => {
-    const c = layout.cities.find((c) => c.name === name);
-    return c ? { x: ox + c.x * k, y: oy + c.y * k } : { x: 0, y: 0 };
-  };
-  const pa = $derived(city(a));
-  const pb = $derived(city(b));
-  // A gentle arc between the two, as a hand-drawn line would be.
-  const bow = $derived.by(() => {
-    const mx = (pa.x + pb.x) / 2;
-    const my = (pa.y + pb.y) / 2;
-    const dx = pb.x - pa.x;
-    const dy = pb.y - pa.y;
-    return { x: mx - dy * 0.18, y: my + dx * 0.18 };
-  });
 </script>
 
 <svg
@@ -48,24 +26,13 @@
   onmouseenter={() => onhover?.([a, b])}
   onmouseleave={() => onhover?.(null)}
 >
-  <defs>
-    <clipPath id="{uid}-win"><rect x={win.x} y={win.y} width={win.w} height={win.h} rx="3" /></clipPath>
-  </defs>
   <path
     d="M6 1H164A5 5 0 0 1 169 6V44A6 6 0 0 0 169 56V106A5 5 0 0 1 164 111H6A5 5 0 0 1 1 106V56A6 6 0 0 0 1 44V6A5 5 0 0 1 6 1Z"
     fill="#f6ecd0"
     stroke="#4a3220"
     stroke-width="1.2"
   />
-  <g clip-path="url(#{uid}-win)">
-    <rect x={win.x} y={win.y} width={win.w} height={win.h} fill="#a9c6d3" />
-    <path d={layout.basemap.thumb} transform="translate({ox} {oy}) scale({k})" fill="#e7d4a4" stroke="#7c8d93" stroke-width={0.8 / k} />
-    <path d="M{pa.x} {pa.y}Q{bow.x} {bow.y} {pb.x} {pb.y}" fill="none" stroke="#8e2f22" stroke-width="1.6" stroke-dasharray="3 2" />
-    {#each [pa, pb] as p, i (i)}
-      <circle cx={p.x} cy={p.y} r="3.2" fill="#b8432c" stroke="#3a2214" stroke-width="1" />
-    {/each}
-  </g>
-  <rect x={win.x} y={win.y} width={win.w} height={win.h} rx="3" fill="none" stroke="#4a3220" stroke-width="1" />
+  <TicketMap {layout} {a} {b} x={8} y={8} width={104} />
   <g class="points">
     <circle cx="141" cy="31" r="18" fill="#5c1d16" stroke="#c9a35a" stroke-width="2" />
     <text x="141" y="38" text-anchor="middle">{points}</text>
