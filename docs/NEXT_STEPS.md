@@ -7,7 +7,8 @@ to argue with. Once we agree, PLAN.md §14.3 changes to match. The history and e
 ## The short version
 
 Last night worked. The agent now works out your tickets from your track, and a second night of training
-made its network stronger. Together they beat yesterday's look-ahead agent 74% of the time.
+made its network stronger. Together they beat yesterday's look-ahead agent 74% of the time. Against players
+it doesn't know, the guess at your tickets is worth less than that suggests: about 4 more wins in 100.
 
 Then we played DeepTTR, a rival program from November. Its network beats ours 61.5% of the time. Our full
 agent, looking ahead, beats that same network 59% of the time. That isn't a fair match yet, because DeepTTR
@@ -109,7 +110,8 @@ I'd try next. It's too slow to train here, so I'd price a rented GPU first and a
 | Idea | Why it can wait |
 |---|---|
 | A mix of training opponents (the style league, Phase 6.1) | DeepTTR trained that way, so it's worth trying if practice alone isn't enough |
-| Guessing your cards as well as your tickets | The overnight session found it's the next most useful guess, but the ticket gap is bigger |
+| Guessing your cards as well as your tickets | It's the next most useful guess, but even the ticket guess adds only about 4 wins in 100 against players it doesn't know |
+| Deleting half of the ticket guess | One half reads only our own network and helps against nobody else. It's worth keeping only if the network is to learn from look-ahead |
 | Learning from look-ahead's choices | The network could learn blocks that way. DeepTTR did this, but its last 4 million games of it brought almost nothing |
 | Memory of past moves | Worth trying once longer training stops helping |
 | More players, other maps | The same recipe should run there. First make sure of this one |

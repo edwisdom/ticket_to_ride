@@ -41,7 +41,7 @@ Ride (US map) over enough games to be sure.
 | Dec 30 | A friend of Edwin's plays it too | They lose two of three, the first by a slip on the last turn |
 | Dec 30 | Look-ahead becomes an agent people can play, and the web client gets a bigger map | 66% against the plain agent over 340 games. Its win rates turn out far too rosy |
 | Dec 31 | Research into guessing hidden information | Superhuman Stratego was built the way we are going. A rival Ticket to Ride program turns up |
-| Dec 31 | The agent guesses its opponent's tickets | 71.5% against itself without the guess, and 94% against H6 |
+| Dec 31 | The agent guesses its opponent's tickets | 71.5% against itself without the guess, but only 4 points in 100 more against players it doesn't know |
 | Dec 31 | A second night of self-play | Beats the first night's network 64% of the time, over 20,000 games |
 | Dec 31 | First games against another program | DeepTTR's network beats our newest one in 61.5% of games. Our full agent, looking ahead, beats that network in 59.2% |
 
@@ -127,7 +127,10 @@ guess describes the player it was learned from, and people aren't our network. *
 guess was best. Bayes' rule with our own network reads our network well and nobody else. A tiny network that
 only knows what track says of tickets reads strangers, people included. The agent uses both, and leans on
 the first only while the opponent plays as our network would. It wins 71.5% against itself without the
-guess, over 1,000 games, and gains 5 points against H6, where look-ahead alone had gained next to nothing.
+guess, over 1,000 games. That flatters it, because its playouts know exactly how its own network answers.
+Against two players it doesn't know that go for their tickets, H6 and an early version of the first night's
+network, the guess adds 4.2 ± 2.1 points over 900 games. Against two that ignore tickets it adds nothing, and
+costs nothing we could measure.
 
 **Continue the night's agent instead of starting again** (Dec 31). A new run of the same length would
 mostly buy back what we have. *Cost:* we still can't say how much of the first night was luck. *How it turned
@@ -207,6 +210,8 @@ beating it would prove less once we had trained on it.
   in three against itself. Against H6, whose habits it guesses wrong, we saw no gain.
 - **Knowing the other side's tickets would be worth more still:** 85% instead of 58%, with the
   same look-ahead. In October, bots told the tickets gained about 10 Elo from blocking with them.
+- **A match against its own copy flattered the guess.** It was worth 21 points in 100 there and 4 against
+  players it doesn't know. We led with the 21 all morning.
 - **Its look-ahead is far too optimistic.** At 538 late positions, from games that split evenly, it
   gave the side to move 83%. Told the other side's real tickets, it said 54%. Tickets dealt at random
   seldom fit the track that side has built, so it looks worse off than it is. Comparing moves still
@@ -436,7 +441,8 @@ finish line, as a sign the agent no longer needed.
 - **Engineered input or learned input.** Engineering made learning fast on a laptop. It also
   put a ceiling on what the agent could know, and we couldn't see that ceiling.
 - **A cheap yardstick or an honest one.** Rating against scripted bots takes seconds. It
-  can't tell strength from exploiting those bots. Challengers trained to beat the agent are
+  can't tell strength from exploiting those bots. Its own copy is the easiest opponent to arrange and the
+  most flattering. Challengers trained to beat the agent are
   more honest and take ten minutes each. A rival's program told us more in two minutes than either.
   People are the real test, and the scarcest.
 - **A quick start or a clean start.** Scripted opponents gave a strong agent in minutes, and
