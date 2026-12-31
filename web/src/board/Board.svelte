@@ -11,9 +11,10 @@
   import { onMount } from 'svelte';
   import { fade, type TransitionConfig } from 'svelte/transition';
   import BoardBackground from './BoardBackground.svelte';
-  import type { BoardModel, Segment } from './layout';
-  import { couplings, plaqueRect, scoreMarkers } from './geometry';
-  import { SEAT_COLORS, SWATCH, SYMBOL, seatColor } from './palette';
+  import type { BoardModel, LayoutCity, Segment } from './layout';
+  import { couplings, scoreMarkers } from './geometry';
+  import { PLAQUE, placeLabels } from './labels';
+  import { RAYS, SEAT_COLORS, SWATCH, SYMBOL, seatColor, type Light } from './palette';
   import { textWidth } from './measure';
   import { plural } from '../format';
 
@@ -25,7 +26,9 @@
     closed?: boolean[];
     /** Per seat, the score on the track. */
     scores?: number[];
-    /** Cities to point out, e.g. a hovered ticket's. */
+    /** Cities to keep lit: the ends of the tickets held. */
+    lit?: Map<string, Light>;
+    /** Cities to point out, e.g. a hovered ticket's: lit more than any. */
     highlight?: string[];
     /** Segments that can be clicked; none when absent. */
     selectable?: Set<number> | null;
@@ -40,6 +43,7 @@
     owner = [],
     closed = [],
     scores = [],
+    lit = new Map(),
     highlight = [],
     selectable = null,
     recent = null,
@@ -52,29 +56,28 @@
   const CW = $derived(layout.car_width);
   // Ids inside an inline SVG are document-wide, so each board gets its own.
   const id = `fg-${Math.random().toString(36).slice(2, 8)}`;
-  const font = $derived(`500 ${layout.label_size}px "Alegreya SC"`);
 
+  /** The board's width on screen, and how many board units make a pixel there. */
+  let shown = $state(0);
+  const px = $derived(shown ? W / shown : 1);
+
+  // City names are drawn at a size that can be read, whatever the board's: the smaller it is, the
+  // larger they are in board units, up to where the tracks would vanish under them.
+  const FACE = '700 100px "Alegreya SC"';
+  const lettering = $derived(Math.min(Math.max(Math.round(12.5 * px), layout.label_size), 2 * layout.label_size));
   let fontsLoaded = $state(false);
   onMount(() => {
-    document.fonts.load(font).then(() => (fontsLoaded = true));
+    document.fonts.load(FACE).then(() => (fontsLoaded = true));
   });
-  const plaques = $derived.by(() => {
+  /** How far a light reaches: as far as the lettering is large, and well clear of the dot. */
+  const beam = $derived(Math.max(lettering, 1.8 * layout.city_radius));
+  const labels = $derived.by(() => {
     void fontsLoaded;
-    return new Map(
-      layout.cities.map((c) => [
-        c.name,
-        plaqueRect(
-          c.label,
-          textWidth(c.name, font) + c.name.length * layout.label_tracking * layout.label_size,
-          layout.label_size,
-          layout.label_pad,
-        ),
-      ]),
-    );
+    return placeLabels(layout, lettering, (line) => (textWidth(line, FACE) / 100 + line.length * layout.label_tracking) * lettering);
   });
 
   let hovered = $state<number | null>(null);
-  const hot = $derived(new Set(highlight));
+  const hot = $derived(layout.cities.filter((c) => highlight.includes(c.name)));
   const hoveredSeg = $derived(hovered === null ? null : model.segments[hovered]);
 
   /** A train car lands on its space: dropped in, one car after another. */
@@ -90,19 +93,20 @@
   const claimed = $derived(model.segments.filter((s) => owner[s.index] != null));
   const markers = $derived(scoreMarkers(scores, layout.track, layout.square));
 
+  /** A route's tooltip, drawn in pixels: its size on screen does not follow the board's. */
   function tip(seg: Segment) {
     const mid = seg.cars[Math.floor(seg.cars.length / 2)]!;
     const points = model.routePoints[seg.length - 1] ?? 0;
     const text = `${seg.a} – ${seg.b}`;
     const sub = `${seg.length} ${SWATCH[seg.color].label.toLowerCase()} · ${plural(points, 'point')}`;
-    const w = Math.max(textWidth(text, '600 14px "Alegreya Sans"'), textWidth(sub, '400 13px "Alegreya Sans"')) + 20;
-    const x = Math.min(Math.max(mid[0] - w / 2, layout.square + 4), W - layout.square - w - 4);
-    const y = mid[1] > H / 2 ? mid[1] - 64 : mid[1] + 18;
+    const w = Math.max(textWidth(text, '700 15px "Alegreya Sans"'), textWidth(sub, '500 14px "Alegreya Sans"')) + 20;
+    const x = Math.min(Math.max(mid[0] - (w / 2) * px, layout.square + 4), W - layout.square - w * px - 4);
+    const y = mid[1] > H / 2 ? mid[1] - 18 - 46 * px : mid[1] + 18;
     return { x, y, w, text, sub };
   }
 </script>
 
-<div class="board" style="aspect-ratio: {W} / {H}">
+<div class="board" style="aspect-ratio: {W} / {H}" bind:clientWidth={shown}>
   <BoardBackground {layout} routePoints={model.routePoints} />
   <svg class="layer" viewBox="0 0 {W} {H}" role="group" aria-label="{layout.map} board">
     <defs>
@@ -116,8 +120,9 @@
       <filter id="{id}-shadow" x="-30%" y="-60%" width="160%" height="220%">
         <feGaussianBlur stdDeviation="1.6" />
       </filter>
-      <filter id="{id}-glow" x="-100%" y="-100%" width="300%" height="300%">
-        <feGaussianBlur stdDeviation="4" />
+      <filter id="{id}-glow" x="-60%" y="-60%" width="220%" height="220%">
+        <feDropShadow dx="0" dy="0" stdDeviation={beam * 0.35} flood-color="#ffb52e" />
+        <feDropShadow dx="0" dy="0" stdDeviation={beam * 0.15} flood-color="#ffb52e" />
       </filter>
     </defs>
 
@@ -191,24 +196,36 @@
       </g>
     {/each}
 
+    {#snippet dot(c: LayoutCity, light: Light | 'hot' | undefined)}
+      <g class="city {light}" transform="translate({c.x} {c.y})" filter={light === 'hot' ? `url(#${id}-glow)` : undefined} pointer-events="none">
+        {#if light}<g transform="scale({beam})"><path class="rays" d={RAYS} /></g>{/if}
+        <circle r={layout.city_radius} fill="#3a2214" />
+        <circle r={layout.city_radius - 1.8} fill="#f2e3bf" />
+        <circle class="core" r={layout.city_radius - 3.4} />
+      </g>
+    {/snippet}
+    {#snippet plaque(c: LayoutCity, light: Light | 'hot' | undefined)}
+      {@const p = labels.get(c.name)!}
+      <!-- A plaque may lie over a track, which must still be there to click. -->
+      <g class="plaque {light}" pointer-events="none" font-size={lettering} text-anchor={p.align}>
+        <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={lettering * 0.15} />
+        {#each p.lines as line, i (i)}
+          {@const inset = PLAQUE.padX * lettering}
+          <text
+            x={p.align === 'start' ? p.x + inset : p.align === 'end' ? p.x + p.w - inset : p.x + p.w / 2}
+            y={p.y + (PLAQUE.padY + PLAQUE.cap + i * PLAQUE.line) * lettering}>{line}</text>
+        {/each}
+      </g>
+    {/snippet}
     <!-- Cities, then their plaques, so a plaque is never under a dot. -->
-    {#each layout.cities as c (c.name)}
-      <g class="city" class:hot={hot.has(c.name)}>
-        {#if hot.has(c.name)}
-          <circle class="halo" cx={c.x} cy={c.y} r={layout.city_radius + 9} filter="url(#{id}-glow)" />
-        {/if}
-        <circle cx={c.x} cy={c.y} r={layout.city_radius} fill="#3a2214" />
-        <circle cx={c.x} cy={c.y} r={layout.city_radius - 1.8} fill="#f2e3bf" />
-        <circle cx={c.x} cy={c.y} r={layout.city_radius - 3.4} fill="#b8432c" />
-      </g>
-    {/each}
-    {#each layout.cities as c (c.name)}
-      {@const p = plaques.get(c.name)!}
-      <g class="plaque" class:hot={hot.has(c.name)}>
-        <rect x={p.x} y={p.y} width={p.w} height={p.h} rx="2" />
-        <text x={p.x + layout.label_pad[0]} y={p.y + layout.label_pad[1] + layout.label_size * 0.8} font-size={layout.label_size}>{c.name}</text>
-      </g>
-    {/each}
+    {#each layout.cities as c (c.name)}{@render dot(c, lit.get(c.name))}{/each}
+    {#each layout.cities as c (c.name)}{@render plaque(c, lit.get(c.name))}{/each}
+    <!-- The pointed-out ones are drawn again, larger, over a map gone dim. -->
+    {#if hot.length}
+      <rect class="dusk" x={layout.square} y={layout.square} width={W - 2 * layout.square} height={H - 2 * layout.square} pointer-events="none" transition:fade={{ duration: 140 }} />
+      {#each hot as c (c.name)}{@render dot(c, 'hot')}{/each}
+      {#each hot as c (c.name)}{@render plaque(c, 'hot')}{/each}
+    {/if}
 
     {#each markers as m (m.seat)}
       {@const c = seatColor(m.seat)}
@@ -221,7 +238,7 @@
 
     {#if hoveredSeg}
       {@const t = tip(hoveredSeg)}
-      <g class="tip" pointer-events="none" transform="translate({t.x} {t.y})">
+      <g class="tip" pointer-events="none" transform="translate({t.x} {t.y}) scale({px})">
         <rect width={t.w} height="46" rx="5" />
         <text class="tip-title" x="10" y="19">{t.text}</text>
         <text class="tip-sub" x="10" y="37">{t.sub}</text>
@@ -287,15 +304,49 @@
     stroke: #fff4cf;
     stroke-width: 2.4;
   }
-  .halo {
-    fill: #ffd76a;
-    opacity: 0.9;
-    animation: pulse 1.4s ease-in-out infinite;
+  .core {
+    fill: #b8432c;
   }
-  @keyframes pulse {
-    50% {
-      opacity: 0.35;
+  /* Lights: a star around the dot, a gilded plaque. Outlined, so they show on any track or train,
+     and told from other cities, and from each other, by shape, size and frame as well as colour. */
+  .dusk {
+    fill: #1d1208;
+    opacity: 0.32;
+  }
+  .rays {
+    fill: #ffd23e;
+    stroke: #2b1206;
+    stroke-width: 1.6px;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .bright .rays {
+    transform: scale(1.15);
+  }
+  .quiet .rays {
+    transform: scale(0.85);
+    fill: #efdca0;
+    stroke-width: 1.2px;
+  }
+  .hot .rays {
+    fill: #ffe45c;
+    stroke-width: 2px;
+    transform: scale(1.7);
+    animation: shine 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes shine {
+    from {
+      transform: scale(1.45);
     }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hot .rays {
+      animation: none;
+    }
+  }
+  .bright .core,
+  .hot .core {
+    fill: #fffbe8;
   }
   .plaque rect {
     fill: #f6ecd0;
@@ -304,14 +355,33 @@
   }
   .plaque text {
     font-family: 'Alegreya SC', serif;
-    font-weight: 500;
+    font-weight: 700;
     letter-spacing: 0.03em;
     fill: #2e1d10;
   }
+  .plaque.quiet rect,
+  .plaque.bright rect,
   .plaque.hot rect {
-    fill: #ffe08a;
-    stroke: #8e2f22;
-    stroke-width: 1.6;
+    vector-effect: non-scaling-stroke;
+  }
+  .plaque.quiet rect {
+    fill: #f3dc98;
+    stroke-width: 1px;
+  }
+  .plaque.bright rect {
+    fill: #ffd23e;
+    stroke: #2b1206;
+    stroke-width: 1.6px;
+  }
+  .plaque.hot {
+    transform-box: fill-box;
+    transform-origin: center;
+    transform: scale(1.2);
+  }
+  .plaque.hot rect {
+    fill: #fff3a6;
+    stroke: #2b1206;
+    stroke-width: 2.2px;
   }
   .tip rect {
     fill: #2b1a10;
@@ -319,13 +389,14 @@
   }
   .tip-title {
     font-family: 'Alegreya Sans', sans-serif;
-    font-weight: 600;
-    font-size: 14px;
+    font-weight: 700;
+    font-size: 15px;
     fill: #fbf1d8;
   }
   .tip-sub {
     font-family: 'Alegreya Sans', sans-serif;
-    font-size: 13px;
+    font-weight: 500;
+    font-size: 14px;
     fill: #e2cfa6;
   }
 </style>

@@ -117,7 +117,6 @@
           player={review.game.seats.find((s) => s.seat === seat.seat)?.player}
           current={view.current === seat.seat && at < total}
           mine={seat.seat === review.game.human_seat}
-          showTickets
           onhoverticket={(c) => (pointing = c)}
         />
       {/each}

@@ -1,8 +1,9 @@
 <script lang="ts">
   import Board from '../board/Board.svelte';
+  import HandCard from '../cards/HandCard.svelte';
   import TicketCard from '../cards/TicketCard.svelte';
   import TrainCard from '../cards/TrainCard.svelte';
-  import { CARD_COLORS } from '../board/palette';
+  import { CARD_COLORS, type Light } from '../board/palette';
   import { layoutOnly, type BoardModel, type Layout } from '../board/layout';
   import usa from '../../../ticket_to_ride/data/layout/usa.json';
   import mini from '../../../ticket_to_ride/data/layout/mini.json';
@@ -35,17 +36,21 @@
     return { owner, closed };
   });
   let highlight = $state<string[]>([]);
-  const tickets: Record<string, [string, string, number, 'open' | 'done' | 'failed', number | null][]> = {
+  const lit: Record<string, Map<string, Light>> = {
+    usa: new Map([['Los Angeles', 'bright'], ['New York', 'bright'], ['Atlanta', 'bright'], ['Denver', 'quiet'], ['Saint Louis', 'quiet']]),
+    mini: new Map([['Vancouver', 'bright'], ['El Paso', 'bright'], ['Denver', 'bright'], ['Helena', 'quiet'], ['Los Angeles', 'quiet']]),
+  };
+  const tickets: Record<string, [string, string, number][]> = {
     usa: [
-      ['Los Angeles', 'New York', 21, 'open', 9],
-      ['Seattle', 'Los Angeles', 9, 'open', 4],
-      ['Denver', 'Pittsburgh', 11, 'done', null],
-      ['Duluth', 'Houston', 8, 'failed', null],
+      ['Los Angeles', 'New York', 21],
+      ['Seattle', 'Los Angeles', 9],
+      ['Denver', 'Pittsburgh', 11],
+      ['Duluth', 'Houston', 8],
     ],
     mini: [
-      ['Vancouver', 'El Paso', 14, 'open', 6],
-      ['Helena', 'Los Angeles', 8, 'done', null],
-      ['Winnipeg', 'Phoenix', 13, 'open', null],
+      ['Vancouver', 'El Paso', 14],
+      ['Helena', 'Los Angeles', 8],
+      ['Winnipeg', 'Phoenix', 13],
     ],
   };
 </script>
@@ -61,17 +66,21 @@
     </nav>
   </header>
   {#key map}
-    <Board {model} owner={game.owner} closed={game.closed} scores={[37, 52]} {highlight} />
+    <Board {model} owner={game.owner} closed={game.closed} scores={[37, 52]} lit={lit[map]} {highlight} />
   {/key}
   <section class="row">
-    {#each CARD_COLORS as c, i (c)}
-      <TrainCard color={c} count={(i % 3) + 1} />
+    {#each [...CARD_COLORS, 'locomotive'] as const as c (c)}
+      <TrainCard color={c} />
     {/each}
-    <TrainCard color="locomotive" count={2} />
   </section>
   <section class="row">
-    {#each tickets[map] ?? [] as [a, b, points, status, remaining] (a + b)}
-      <TicketCard layout={model.layout} {a} {b} {points} {status} {remaining} onhover={(c) => (highlight = c ?? [])} />
+    {#each [...CARD_COLORS, 'locomotive'] as const as c, i (c)}
+      <div style="width: 46px"><HandCard kind={c} count={i * i + 1} /></div>
+    {/each}
+  </section>
+  <section class="row">
+    {#each tickets[map] ?? [] as [a, b, points] (a + b)}
+      <TicketCard layout={model.layout} {a} {b} {points} onhover={(c) => (highlight = c ?? [])} />
     {/each}
   </section>
 </main>

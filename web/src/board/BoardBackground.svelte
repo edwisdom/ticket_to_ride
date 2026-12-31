@@ -3,6 +3,7 @@
   It never changes during a game, so it is its own SVG and is never repainted by a hover.
 -->
 <script lang="ts">
+  import { LEGEND, legendBox } from './geometry';
   import type { Layout } from './layout';
   import { SWATCH } from './palette';
 
@@ -13,7 +14,7 @@
   const id = `bg-${Math.random().toString(36).slice(2, 8)}`;
   const base = $derived(layout.basemap);
   const compass = $derived(layout.decor.compass);
-  const legend = $derived(layout.decor.legend);
+  const legend = $derived(legendBox(layout));
 </script>
 
 <svg class="layer" viewBox="0 0 {W} {H}" aria-hidden="true">
@@ -119,19 +120,19 @@
   {/if}
 
   {#if legend}
-    {@const rows = routePoints.length}
-    <!-- The route-points table, in a cartouche: its top-left corner at the decor position. -->
-    <g class="legend" transform="translate({legend[0]} {legend[1]}) scale({legend[2]})">
-      <rect width="176" height={rows * 16 + 40} rx="5" fill="#f4e8c8" stroke="#5c1d16" stroke-width="1.6" />
-      <rect x="4" y="4" width="168" height={rows * 16 + 32} rx="3" fill="none" stroke="#c9a35a" />
-      <text class="legend-title" x="88" y="21" text-anchor="middle">Route points</text>
-      <line x1="24" y1="28" x2="152" y2="28" stroke="#c9a35a" />
+    {@const tall = legend.h / legend.scale}
+    <!-- The route-points table, in a cartouche. -->
+    <g class="legend" transform="translate({legend.x} {legend.y}) scale({legend.scale})">
+      <rect width={LEGEND.w} height={tall} rx="5" fill="#f4e8c8" stroke="#5c1d16" stroke-width="1.6" />
+      <rect x="4" y="4" width={LEGEND.w - 8} height={tall - 8} rx="3" fill="none" stroke="#c9a35a" />
+      <text class="legend-title" x={LEGEND.w / 2} y="21" text-anchor="middle">Route points</text>
+      <line x1="24" y1="28" x2={LEGEND.w - 24} y2="28" stroke="#c9a35a" />
       {#each routePoints as pts, i (i)}
-        {@const y = 40 + i * 16}
+        {@const y = LEGEND.title + (i + 0.5) * LEGEND.row}
         {#each { length: i + 1 } as _, k (k)}
           <rect x={14 + k * 19} y={y - 4} width="17" height="8" rx="1.5" fill={SWATCH.gray.fill} stroke="#3b2a1a" stroke-width="0.7" />
         {/each}
-        <text class="legend-pts" x="162" y={y + 4.5} text-anchor="end">{pts}</text>
+        <text class="legend-pts" x="163" y={y + 5.5} text-anchor="end">{pts}</text>
       {/each}
     </g>
   {/if}
@@ -139,7 +140,7 @@
   {#each layout.track as [x, y], i (i)}
     <g class="square" class:five={i % 5 === 0}>
       <rect x={x + 3} y={y + 3} width={s - 6} height={s - 6} rx="3" />
-      <text x={x + s / 2} y={y + s / 2 + 5.5} text-anchor="middle">{i}</text>
+      <text x={x + s / 2} y={y + s / 2 + 7} text-anchor="middle">{i}</text>
     </g>
   {/each}
 </svg>
@@ -167,13 +168,14 @@
   .legend-title {
     font-family: 'Alegreya SC', serif;
     font-weight: 700;
-    font-size: 14px;
+    font-size: 17px;
     fill: #3b2a1a;
   }
   .legend-pts {
     font-family: 'Alegreya Sans', sans-serif;
     font-weight: 700;
-    font-size: 13px;
+    font-size: 17px;
+    font-variant-numeric: lining-nums;
     fill: #3b2a1a;
   }
   .square rect {
@@ -187,7 +189,8 @@
   .square text {
     font-family: 'Alegreya Sans', sans-serif;
     font-weight: 700;
-    font-size: 15px;
+    font-size: 21px;
+    font-variant-numeric: lining-nums;
     fill: #4a2414;
   }
 </style>

@@ -9,20 +9,19 @@
 
   interface Props {
     color: CardColor | 'locomotive';
-    /** Shown as a badge when more than one. */
-    count?: number;
-    width?: number;
+    /** In pixels, or as a CSS length. */
+    width?: number | string;
     /** Drawn faded, e.g. a card that cannot be taken. */
     muted?: boolean;
   }
-  let { color, count = 1, width = 72, muted = false }: Props = $props();
+  let { color, width = 72, muted = false }: Props = $props();
 
   const uid = `card-${Math.random().toString(36).slice(2, 8)}`;
   const sw = $derived(SWATCH[color]);
   const loco = $derived(color === 'locomotive');
 </script>
 
-<svg class="card" class:muted viewBox="0 0 100 140" {width} role="img" aria-label="{sw.label}{count > 1 ? ` ×${count}` : ''}">
+<svg class="card" class:muted viewBox="0 0 100 140" {width} role="img" aria-label={sw.label}>
   <defs>
     <clipPath id="{uid}-panel"><rect x="7" y="7" width="86" height="86" rx="5" /></clipPath>
     <radialGradient id="{uid}-glow" cx="50" cy="78" r="80" gradientUnits="userSpaceOnUse">
@@ -54,12 +53,6 @@
   <circle cx="17" cy="17" r="8" fill="#f4e8c8" stroke="#3b2a1a" stroke-width="0.8" />
   <path d={SYMBOL[color]} transform="translate(17 17) scale(5)" fill={loco ? '#3a2b18' : sw.fill} stroke={sw.dark} stroke-width="0.12" fill-rule="evenodd" />
   <text x="50" y="121" text-anchor="middle" textLength={loco ? 80 : undefined}>{sw.label}</text>
-  {#if count > 1}
-    <g transform="translate(88 12)">
-      <circle r="11" fill="#2b1a10" stroke="#f4e8c8" stroke-width="1.5" />
-      <text class="count" y="4.6" text-anchor="middle">{count}</text>
-    </g>
-  {/if}
 </svg>
 
 <style>
@@ -79,10 +72,5 @@
     font-weight: 700;
     font-size: 15px;
     fill: #3b2a1a;
-  }
-  .count {
-    font-family: 'Alegreya Sans', sans-serif;
-    font-size: 14px;
-    fill: #f4e8c8;
   }
 </style>

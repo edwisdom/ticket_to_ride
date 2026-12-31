@@ -109,6 +109,42 @@ server games' times, and the scripts behind the checks.
 
 ---
 
+## 2026-12-30 — A bigger map, and the player's ticket cities lit on it
+
+Edwin found the map too small to follow what the bot was building. It now fills half to two thirds
+of the window, its city names can be read, and the cities of the player's own tickets are lit on it.
+
+| window | map before | now | city names before | now |
+| --- | --- | --- | --- | --- |
+| 1500 × 850 | 881 × 597 | 1095 × 742 | 7.4 px | 12.7 px |
+| 1280 × 720 | 690 × 467 | 886 × 600 | 5.8 px | 12.6 px |
+| 930 × 1180 | 536 × 363 | 906 × 614 | 4.5 px | 12.3 px |
+| 768 × 1024 | 374 × 253 | 744 × 504 | 3.1 px | 12.5 px |
+
+- **The room came from moving panels, not from small type.** In a wide window height was the limit,
+  and the player's own panel under the map used it up. It is now in the side column, with both
+  players' numbers in one table and each ticket on one line. In a tall window width was the limit,
+  so the map takes all of it and the panels go under it in two columns. The names on the player's
+  tickets went from 9 px, and 2 px at 768, to 14.
+- **City names are placed for the size they are drawn at** (`web/src/board/labels.ts`, with tests).
+  The layout's own places are for smaller lettering. A name now goes where it hides the least track,
+  clear of other names and of the dots.
+- **A lit city differs in shape as well as colour:** a star around its dot, and a gilded, framed
+  name. Pointing at a ticket, by mouse, keyboard or tap, dims the map and enlarges its two cities,
+  and a click holds that. Finished tickets stay lit, smaller and paler. Only the player's own are
+  lit (`web/src/game/lights.ts`), even at the end of a game, when the bot's are laid open.
+
+Checked by playing in Chrome at each size with real clicks, and once by touch emulation: the
+opening, draws, claims and a later ticket draw, with every click compared to the move the server
+got. WebKit, Safari's engine, draws the same. Watching and reviewing keep their layout and the size
+of their map.
+
+A nearly square window gains only the larger names. At 1024 × 768 the map is still 630 × 427: beside
+it the panels take the width, and under it they would take the height. On a phone (390 × 844) the
+map did not show at all; now it does, with names of 6 px. Not tried on a real phone or tablet.
+
+---
+
 ## 2026-12-30 — The first games against a person, and a test of look-ahead
 
 Edwin played the night's agent twice and each won once. The game the agent won turned on a gap in

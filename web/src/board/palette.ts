@@ -54,6 +54,17 @@ export const SYMBOL: Record<CardColor | 'locomotive', string> = {
     'M-0.08-0.74H0.08V0.74H-0.08ZM-0.74-0.08H0.74V0.08H-0.74Z',
 };
 
+/** How strongly a city is lit, when it is. */
+export type Light = 'bright' | 'quiet';
+
+/** A light around a city's dot: a star of eight rays, of unit size. No other mark on the board has
+ * its shape, so a lit city is told from the rest without its colour. */
+export const RAYS = `M${Array.from({ length: 16 }, (_, i) => {
+  const r = i % 2 ? 0.6 : 1;
+  const a = (i * Math.PI) / 8;
+  return `${(r * Math.cos(a)).toFixed(3)} ${(r * Math.sin(a)).toFixed(3)}`;
+}).join('L')}Z`;
+
 /** Seat colours for the trains, as in the physical game's sets. */
 export const SEAT_COLORS = [
   { fill: '#2457a6', light: '#5f8fd6', dark: '#0f2d5e', name: 'Blue' },
