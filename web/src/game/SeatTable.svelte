@@ -34,7 +34,7 @@
     <thead>
       <tr>
         <td></td>
-        <th>Train points</th>
+        <th title="Points for the routes claimed. Tickets are not in here.">Train points</th>
         <th title="The plastic trains placed on routes, one per space. Not cards. Ending a turn with {model.endTriggerTrains} or fewer starts the final round.">Train pieces</th>
         <th title="Train cards in hand.">Cards</th>
         <th>Tickets</th>
