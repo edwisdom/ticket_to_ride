@@ -45,15 +45,55 @@ class MLPPolicy(nn.Module):
         self.value = nn.Linear(width, 1)
         self.margin = nn.Linear(width, 1)
 
-    def forward(
-        self, obs: torch.Tensor, mask: torch.Tensor
+    def features(self, obs: torch.Tensor) -> torch.Tensor:
+        """The trunk's last layer: what every head reads."""
+        return self.trunk(obs[:, : self.obs_size])
+
+    def heads(
+        self, h: torch.Tensor, mask: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        h = self.trunk(obs[:, : self.obs_size])
         logits = self.logits(h).masked_fill(~mask, MASKED)
         return logits, self.value(h).squeeze(-1), self.margin(h).squeeze(-1)
 
+    def forward(
+        self, obs: torch.Tensor, mask: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        return self.heads(self.features(obs), mask)
 
-CLASSES: dict[str, type[nn.Module]] = {"mlp": MLPPolicy}
+
+class Critic(nn.Module):
+    """What the other seat holds, in points of value: a correction to the policy network's own
+    value heads from the opponent's cards and tickets. **In training only.**
+
+    A player cannot know how good its position is without knowing what it plays against, so
+    much of a game's result looks like luck to its own value head. A value that sees the
+    hidden half explains more of the result, and the advantages computed from it (`ppo.py`)
+    carry less noise. The policy still reads nothing hidden, and this module is never part of
+    what plays.
+
+    Reads the trunk's features, which it does not train, and `VecEnv.observe_hidden`. The last
+    layer starts at zero, so training starts from the value the policy network already has.
+    """
+
+    def __init__(self, features: int, hidden_size: int, widths: list[int]) -> None:
+        super().__init__()
+        layers: list[nn.Module] = []
+        width = features + hidden_size
+        for w in widths:
+            layers += [nn.Linear(width, w), nn.ReLU()]
+            width = w
+        last = nn.Linear(width, 2)
+        nn.init.zeros_(last.weight)
+        nn.init.zeros_(last.bias)
+        self.body = nn.Sequential(*layers, last)
+
+    def forward(self, h: torch.Tensor, hidden: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """`(value, margin)` to add to the network's own."""
+        out = self.body(torch.cat([h.detach(), hidden], dim=1))
+        return out[:, 0], out[:, 1]
+
+
+CLASSES: dict[str, type[MLPPolicy]] = {"mlp": MLPPolicy}
 
 
 def arch(obs_size: int, n_actions: int, hidden: list[int]) -> dict[str, Any]:
@@ -64,7 +104,7 @@ def arch(obs_size: int, n_actions: int, hidden: list[int]) -> dict[str, Any]:
     }
 
 
-def build(description: dict[str, Any]) -> nn.Module:
+def build(description: dict[str, Any]) -> MLPPolicy:
     """A fresh module from an `arch` dict."""
     cls = CLASSES.get(description["class"])
     if cls is None:

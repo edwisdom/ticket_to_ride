@@ -161,7 +161,7 @@ Four boundaries that carry weight:
    a hard error. Over a months-long league this is the difference between "old checkpoints fail loudly" and
    "old checkpoints silently play garbage and corrupt your Elo table."
    *(Since `OBS_VERSION` 3: new features go after all the old ones, and a checkpoint trained on what the
-   observation begins with still plays, reading only that. It cannot be trained further. The rule is
+   observation begins with still plays and trains on, reading only that. The rule is
    `leading` in `rl/encode`; a version that changes an old feature still refuses every older checkpoint.)*
 3. **`eval/` does not import `rl/`.** Neural agents come through `agents/registry.py`, which lazy-imports
    torch only for specs like `ppo:runs/x/best.pt`. The arena is then a general tournament tool.

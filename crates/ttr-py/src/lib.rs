@@ -708,6 +708,24 @@ impl PyVecEnv {
         Ok(())
     }
 
+    /// Floats per environment in `observe_hidden`.
+    #[getter]
+    fn hidden_size(&self) -> usize {
+        self.inner.hidden_size()
+    }
+
+    /// Fill `out` (`n_envs * hidden_size` float32s) with what each acting seat cannot see: the
+    /// other seats' cards and tickets, as their own observations show them. For a value network
+    /// in training; nothing that chooses a move may read it.
+    fn observe_hidden(&mut self, py: Python<'_>, out: &Bound<'_, PyAny>) -> PyResult<()> {
+        let mut buf = PyBuffer::<f32>::get(out)?;
+        let want = self.inner.len() * self.inner.hidden_size();
+        // SAFETY: as above.
+        let slice = unsafe { writable_slice(&mut buf, want, "hidden")? };
+        py.detach(|| self.inner.observe_hidden(slice));
+        Ok(())
+    }
+
     /// Fill `out` with every environment's legal-action mask: `n_envs * n_actions` bytes.
     fn legal_masks(&self, py: Python<'_>, out: &Bound<'_, PyAny>) -> PyResult<()> {
         let mut buf = PyBuffer::<u8>::get(out)?;

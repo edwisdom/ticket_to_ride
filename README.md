@@ -176,7 +176,7 @@ Each run gets its own directory under `runs/`: the manifest (git sha and dirty f
 encoder contract, device), the config, `metrics.jsonl` -- the record; TensorBoard renders
 it -- and self-describing checkpoints that refuse to load under a different encoder
 contract. One exception: when the observation has only gained features at its end, an older
-checkpoint still plays, on the features it learned; it cannot be trained further.
+checkpoint still plays and can be trained further, on the features it started with.
 Opponents are scripted tiers chosen where the learner scores about half, a league of its own
 past checkpoints with the tiers kept as anchors, or one frozen checkpoint.
 `ttr league` alternates: the main agent trains against a growing population, then an exploiter

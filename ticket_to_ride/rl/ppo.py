@@ -16,6 +16,13 @@ of the game. A trajectory cut by the end of the rollout is bootstrapped from the
 the current position, negated when the other seat is to move (two seats, zero-sum).
 `gamma` is 1 (PLAN.md §6.3).
 
+**A value that sees both hands.** With `critic`, the values behind those advantages also read
+the opponent's cards and tickets (`nets.Critic`), in training only. The policy network's own
+value heads go on learning from what its seat sees; they are what a finished agent reports.
+
+**What plays is an average.** With `average`, the weights that are evaluated, saved as `model`
+and later played are a running average of the learner's, which itself never stops moving.
+
 Everything written goes through `tracking.Run`: `metrics.jsonl` is the record and
 TensorBoard a view of it.
 """
@@ -40,6 +47,7 @@ from ticket_to_ride.rl.agent import GreedyPolicy
 from ticket_to_ride.rl.encode import (
     KINDS,
     PHASES,
+    Contract,
     action_kinds,
     contract,
     field_offset,
@@ -67,7 +75,8 @@ class TrainConfig:
     steps: int = 0
     minutes: float = 0.0
     patience: int = 0
-    #: Start from these weights (a checkpoint); the optimizer starts fresh.
+    #: Start from these weights (a checkpoint); the optimizer starts fresh. The run trains that
+    #: network, reading the inputs it reads, also when this build observes more.
     init: str = ""
     # -- environments
     n_envs: int = 512
@@ -79,8 +88,10 @@ class TrainConfig:
     lr_final: float = 3e-4
     entropy: float = 0.01
     entropy_final: float = 0.01
-    #: Cosine annealing of `lr` and `entropy` to their finals over this many steps (0: off).
+    #: Fade `lr` (a cosine) and `entropy` (equal ratios in equal time) to their finals over this
+    #: many steps, or this many minutes: whichever is further along. 0: off.
     anneal_steps: int = 0
+    anneal_minutes: float = 0.0
     epochs: int = 2
     minibatches: int = 4
     clip: float = 0.2
@@ -90,6 +101,15 @@ class TrainConfig:
     margin_scale: float = 40.0
     gae_lambda: float = 0.95
     max_grad_norm: float = 1.0
+    #: Hidden layers of the value that also sees the opponent's cards and tickets
+    #: (`nets.Critic`), its own learning rate, and how many steps it learns alone before the
+    #: policy moves. Empty: advantages come from the network's own value head.
+    critic: tuple[int, ...] = ()
+    critic_lr: float = 3e-4
+    critic_warmup: int = 0
+    #: The share the averaged weights keep at each update: 0.998 averages over about 500
+    #: updates. 0: no averaging, the learner's weights are what plays.
+    average: float = 0.0
     #: Regularization toward a "magnet" policy, a frozen copy of the learner refreshed
     #: every `magnet_every` steps: `kl_coef * KL(pi || magnet)` joins the loss (magnetic
     #: mirror descent, Sokota et al. 2022; R-NaD's reference policy, Perolat et al. 2022).
@@ -166,7 +186,7 @@ class TrainConfig:
                 raise ValueError(f"bad override {pair!r}: write key=value for a config key")
             current = data[key]
             if isinstance(current, tuple):
-                kind = type(current[0]) if current else str
+                kind = int if key == "critic" else type(current[0]) if current else str
                 data[key] = tuple(kind(v) for v in text.split(",") if v)
             elif isinstance(current, bool):
                 data[key] = text.lower() in {"1", "true", "yes"}
@@ -255,6 +275,10 @@ class Rollout:
         self.logp = torch.zeros((t, n), device=device)
         self.value = torch.zeros((t, n), device=device)
         self.vmargin = torch.zeros((t, n), device=device)
+        #: What the acting seat could not see (`VecEnv.observe_hidden`), for the critic.
+        self.hidden: torch.Tensor | None = None
+        if cfg.critic:
+            self.hidden = torch.zeros((t, n, env.hidden_size), device=device)
         self.valid = np.zeros((t, n), dtype=bool)
         self.seat = np.zeros((t, n), dtype=np.int64)
         self.done = np.zeros((t, n), dtype=bool)
@@ -294,6 +318,7 @@ class Collector:
         self.obs = np.zeros((n, env.obs_size), dtype=np.float32)
         self.mask = np.zeros((n, env.n_actions), dtype=np.uint8)
         self.seat_obs = np.zeros((n, env.obs_size), dtype=np.float32)
+        self.hidden = np.zeros((n, env.hidden_size), dtype=np.float32)
         self.observed = False
         #: Per env, per seat: `LEARNER`, `SCRIPTED`, or a frozen pool id.
         self.roles = np.zeros((n, 2), dtype=np.int64)
@@ -335,14 +360,16 @@ class Collector:
         return logits.argmax(-1) if greedy else nets.sample(logits)
 
     @torch.no_grad()
-    def collect(self, net: torch.nn.Module, rollout: Rollout) -> None:
+    def collect(
+        self, net: nets.MLPPolicy, rollout: Rollout, critic: nets.Critic | None = None
+    ) -> None:
         rollout.done[:] = False
         for t in range(self.cfg.horizon):
             cur, role = self._observe()
-            chosen = self._decide(net, rollout, t, role)
+            chosen = self._decide(net, critic, rollout, t, role)
             forced = self._force_ticket_draws(role, chosen)
             self._advance(rollout, t, cur, (role == LEARNER) & ~forced, chosen)
-        self._bootstrap(net, rollout)
+        self._bootstrap(net, critic, rollout)
 
     def _force_ticket_draws(self, role: np.ndarray, chosen: np.ndarray) -> np.ndarray:
         """Late in the game, now and then, the environment draws tickets for the learner:
@@ -366,22 +393,49 @@ class Collector:
         """Every environment's observation and mask; who is to move, and in what role."""
         tick = time.perf_counter()
         if not self.observed:
-            self.env.observe_current(self.obs)
-            self.env.legal_masks(self.mask)
+            self._read()
         self.observed = False
         cur = np.frombuffer(self.env.current_players(), dtype=np.uint8).astype(np.int64)
         self.timing["env"] += time.perf_counter() - tick
         return cur, self.roles[self.rows, cur]
 
+    def _read(self) -> None:
+        """The position every environment is in, for whoever is to move."""
+        self.env.observe_current(self.obs)
+        self.env.legal_masks(self.mask)
+        if self.cfg.critic:
+            self.env.observe_hidden(self.hidden)
+
+    def _evaluate(
+        self,
+        net: nets.MLPPolicy,
+        critic: nets.Critic | None,
+        obs: torch.Tensor,
+        mask: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
+        """`(logits, value, margin, hidden)`: the values with what the critic adds to them."""
+        h = net.features(obs)
+        logits, value, vmargin = net.heads(h, mask)
+        if critic is None:
+            return logits, value, vmargin, None
+        hidden = torch.from_numpy(self.hidden).to(self.device)
+        more, more_margin = critic(h, hidden)
+        return logits, value + more, vmargin + more_margin, hidden
+
     def _decide(
-        self, net: torch.nn.Module, rollout: Rollout, t: int, role: np.ndarray
+        self,
+        net: nets.MLPPolicy,
+        critic: nets.Critic | None,
+        rollout: Rollout,
+        t: int,
+        role: np.ndarray,
     ) -> np.ndarray:
         """The learner's network over the whole batch, frozen opponents over their rows."""
         tick = time.perf_counter()
         device = self.device
         obs = torch.from_numpy(self.obs).to(device)
         mask = torch.from_numpy(self.mask).to(device).bool()
-        logits, value, vmargin = net(obs, mask)
+        logits, value, vmargin, hidden = self._evaluate(net, critic, obs, mask)
         action = nets.sample(logits)
         logp = torch.log_softmax(logits, -1).gather(1, action[:, None]).squeeze(1)
         frozen = role > 0
@@ -396,6 +450,8 @@ class Collector:
         rollout.logp[t] = logp
         rollout.value[t] = value
         rollout.vmargin[t] = vmargin
+        if rollout.hidden is not None and hidden is not None:
+            rollout.hidden[t] = hidden
         if self.potential is not None and rollout.phi is not None:
             rollout.phi[t] = self.potential(obs)
         chosen = action.cpu().numpy()
@@ -425,17 +481,18 @@ class Collector:
             self.env.auto_reset()
             self.timing["env"] += time.perf_counter() - tick
 
-    def _bootstrap(self, net: torch.nn.Module, rollout: Rollout) -> None:
+    def _bootstrap(self, net: nets.MLPPolicy, critic: nets.Critic | None, rollout: Rollout) -> None:
         """The value of where every trajectory was cut: the acting seat's value, and its
         negation for the other seat (two seats, zero-sum)."""
         tick = time.perf_counter()
-        self.env.observe_current(self.obs)
-        self.env.legal_masks(self.mask)
+        self._read()
         self.observed = True
         cur = np.frombuffer(self.env.current_players(), dtype=np.uint8).astype(np.int64)
         tock = time.perf_counter()
         self.timing["env"] += tock - tick
-        _, value, vmargin = net(
+        _, value, vmargin, _ = self._evaluate(
+            net,
+            critic,
             torch.from_numpy(self.obs).to(self.device),
             torch.from_numpy(self.mask).to(self.device).bool(),
         )
@@ -578,18 +635,33 @@ def explained_variance(predicted: np.ndarray, target: np.ndarray) -> float:
 
 
 class Learner:
-    """The network, its optimizer, and one PPO update per rollout."""
+    """The network, its optimizer, and one PPO update per rollout. The critic, when there is
+    one, has an optimizer of its own: its gradients never mix with the policy network's."""
 
-    def __init__(self, cfg: TrainConfig, net: torch.nn.Module, device: str) -> None:
+    def __init__(
+        self,
+        cfg: TrainConfig,
+        net: nets.MLPPolicy,
+        device: str,
+        critic: nets.Critic | None = None,
+    ) -> None:
+        if cfg.entropy != cfg.entropy_final and min(cfg.entropy, cfg.entropy_final) <= 0:
+            raise ValueError("entropy fades by equal ratios, so neither end of it can be 0")
         self.cfg = cfg
         self.net = net
         self.device = device
         self.optim = torch.optim.Adam(net.parameters(), lr=cfg.lr, eps=1e-5)
+        self.critic = critic
+        self.critic_optim = (
+            None
+            if critic is None
+            else torch.optim.Adam(critic.parameters(), lr=cfg.critic_lr, eps=1e-5)
+        )
         kinds = torch.from_numpy(action_kinds(cfg.map)).to(device)
         self.kind_onehot = torch.nn.functional.one_hot(kinds, len(KINDS)).float()
         self.phases = phase_slice(cfg.map)
         self.entropy_coef = cfg.entropy
-        self.magnet: torch.nn.Module | None = None
+        self.magnet: nets.MLPPolicy | None = None
         if cfg.kl_coef > 0:
             self.refresh_magnet()
 
@@ -599,22 +671,33 @@ class Learner:
         for p in self.magnet.parameters():
             p.requires_grad_(False)
 
-    def schedule(self, steps: int) -> tuple[float, float]:
-        """`(lr, entropy coefficient)` at `steps`: cosine from start to final."""
+    def schedule(self, steps: int, minutes: float = 0.0) -> tuple[float, float]:
+        """`(lr, entropy coefficient)` after `steps` and `minutes`. The learning rate falls by a
+        cosine. The entropy coefficient falls by equal ratios in equal time, so it spends as
+        long going from 0.2 to 0.1 as from 0.02 to 0.01: a cosine rushes through the small
+        values, where the play gets strong (docs/WORKLOG.md, 2026-12-30)."""
         cfg = self.cfg
-        if cfg.anneal_steps <= 0:
-            return cfg.lr, cfg.entropy
-        frac = min(steps / cfg.anneal_steps, 1.0)
-        w = 0.5 * (1.0 + math.cos(math.pi * frac))
-        return (
-            cfg.lr_final + (cfg.lr - cfg.lr_final) * w,
-            cfg.entropy_final + (cfg.entropy - cfg.entropy_final) * w,
+        frac = min(
+            max(
+                steps / cfg.anneal_steps if cfg.anneal_steps > 0 else 0.0,
+                minutes / cfg.anneal_minutes if cfg.anneal_minutes > 0 else 0.0,
+            ),
+            1.0,
         )
+        w = 0.5 * (1.0 + math.cos(math.pi * frac))
+        entropy = cfg.entropy
+        if entropy != cfg.entropy_final:
+            entropy *= (cfg.entropy_final / cfg.entropy) ** frac
+        return cfg.lr_final + (cfg.lr - cfg.lr_final) * w, entropy
 
-    def update(self, rollout: Rollout, steps: int, rng: np.random.Generator) -> dict[str, float]:
-        """`epochs` passes of `minibatches` shuffled slices of the learner's decisions."""
+    def update(
+        self, rollout: Rollout, steps: int, rng: np.random.Generator, minutes: float = 0.0
+    ) -> dict[str, float]:
+        """`epochs` passes of `minibatches` shuffled slices of the learner's decisions. During
+        the critic's warm-up only the critic learns."""
         cfg = self.cfg
-        lr, ent_coef = self.schedule(steps)
+        lr, ent_coef = self.schedule(steps, minutes)
+        warming = self.critic is not None and steps < cfg.critic_warmup
         if cfg.entropy_target > 0:
             ent_coef = self.entropy_coef
         for group in self.optim.param_groups:
@@ -627,7 +710,8 @@ class Learner:
         for epoch in range(cfg.epochs):
             order = torch.from_numpy(rng.permutation(m)).to(self.device)
             for start in range(0, size * cfg.minibatches, size):
-                self._minibatch(batch, order[start : start + size], ent_coef, diag, epoch == 0)
+                sel = order[start : start + size]
+                self._minibatch(batch, sel, ent_coef, diag, epoch == 0, warming=warming)
         stats |= diag.summary()
         if cfg.entropy_target > 0:
             low, high = cfg.entropy_bounds
@@ -662,6 +746,11 @@ class Learner:
             rows=idx,
             obs=rollout.obs.view(-1, rollout.obs.shape[-1]),
             mask=rollout.mask.view(-1, rollout.mask.shape[-1]),
+            hidden=(
+                None
+                if rollout.hidden is None
+                else rollout.hidden.view(-1, rollout.hidden.shape[-1])
+            ),
             act=rollout.act.view(-1)[idx],
             old_logp=rollout.logp.view(-1)[idx],
             adv=(a - a.mean()) / (a.std() + 1e-8),
@@ -672,12 +761,21 @@ class Learner:
         return batch, stats
 
     def _minibatch(
-        self, batch: Batch, sel: torch.Tensor, ent_coef: float, diag: Diagnostics, first: bool
+        self,
+        batch: Batch,
+        sel: torch.Tensor,
+        ent_coef: float,
+        diag: Diagnostics,
+        first: bool,
+        *,
+        warming: bool,
     ) -> None:
         cfg, net = self.cfg, self.net
         rows = batch.rows[sel]
         obs = batch.obs[rows]
-        logits, value, vmargin = net(obs, batch.mask[rows])
+        h = net.features(obs)
+        logits, value, vmargin = net.heads(h, batch.mask[rows])
+        c_loss = self._teach_critic(batch, sel, h, value, vmargin)
         logp_all = torch.log_softmax(logits, -1)
         log_ratio = logp_all.gather(1, batch.act[sel][:, None]).squeeze(1) - batch.old_logp[sel]
         ratio = log_ratio.exp()
@@ -695,12 +793,9 @@ class Learner:
             # Masked actions have zero probability, so they contribute nothing.
             kl = (probs * (logp_all - torch.log_softmax(anchor, -1))).sum(-1).mean()
             loss = loss + cfg.kl_coef * kl
-        self.optim.zero_grad(set_to_none=True)
-        loss.backward()
-        norm = torch.nn.utils.clip_grad_norm_(
-            net.parameters(), cfg.max_grad_norm if cfg.max_grad_norm > 0 else math.inf
-        )
-        self.optim.step()
+        norm = torch.zeros((), device=obs.device)
+        if not warming:
+            norm = self._descend(self.optim, net, loss)
         with torch.no_grad():
             diag.add(
                 torch.stack(
@@ -713,11 +808,41 @@ class Learner:
                         ((ratio - 1).abs() > cfg.clip).float().mean(),
                         norm,
                         kl,
+                        c_loss,
                     ]
                 )
             )
             if first:
                 diag.by_phase(obs[:, self.phases].argmax(-1), entropy, probs @ self.kind_onehot)
+
+    def _teach_critic(
+        self,
+        batch: Batch,
+        sel: torch.Tensor,
+        h: torch.Tensor,
+        value: torch.Tensor,
+        vmargin: torch.Tensor,
+    ) -> torch.Tensor:
+        """One step of the critic towards the same returns, on top of the network's own values
+        as they stand. Returns its value loss (0 without one)."""
+        if self.critic is None or self.critic_optim is None or batch.hidden is None:
+            return torch.zeros((), device=h.device)
+        more, more_margin = self.critic(h, batch.hidden[batch.rows[sel]])
+        v_loss = (value.detach() + more - batch.ret[sel]).pow(2).mean()
+        m_loss = (vmargin.detach() + more_margin - batch.mret[sel]).pow(2).mean()
+        self._descend(self.critic_optim, self.critic, v_loss + m_loss)
+        return v_loss.detach()
+
+    def _descend(
+        self, optim: torch.optim.Optimizer, net: torch.nn.Module, loss: torch.Tensor
+    ) -> torch.Tensor:
+        """One clipped step; returns the gradient's norm before clipping."""
+        limit = self.cfg.max_grad_norm
+        optim.zero_grad(set_to_none=True)
+        loss.backward()
+        norm = torch.nn.utils.clip_grad_norm_(net.parameters(), limit if limit > 0 else math.inf)
+        optim.step()
+        return norm
 
 
 @dataclass
@@ -727,6 +852,7 @@ class Batch:
     rows: torch.Tensor
     obs: torch.Tensor
     mask: torch.Tensor
+    hidden: torch.Tensor | None
     act: torch.Tensor
     old_logp: torch.Tensor
     adv: torch.Tensor
@@ -748,6 +874,7 @@ class Diagnostics:
         "clip_fraction",
         "grad_norm",
         "kl_magnet",
+        "critic_loss",
     )
 
     def __init__(self, device: str) -> None:
@@ -796,18 +923,32 @@ class Trainer:
         self.contract = contract(cfg.map, 2)
         torch.manual_seed(cfg.seed)
         self.rng = np.random.default_rng(cfg.seed)
+        start = run.checkpoints / "latest.pt" if resume else cfg.init
+        payload = checkpoint.load(start) if start else None
+        if payload is not None:
+            # A network from before the observation grew goes on reading what it learned from.
+            self.contract = Contract(**payload["contract"])
         self.arch = nets.arch(self.contract.obs_size, self.contract.n_actions, list(cfg.hidden))
         net = nets.build(self.arch)
-        if cfg.init:
-            payload = checkpoint.load(cfg.init)
+        if payload is not None:
             if payload["arch"] != self.arch:
-                raise ValueError(
-                    f"--init {cfg.init}: architecture {payload['arch']} != {self.arch}"
-                )
+                raise ValueError(f"{start}: architecture {payload['arch']} != {self.arch}")
             net.load_state_dict(payload["model"])
         self.net = net.to(self.device)
-        self.learner = Learner(cfg, self.net, self.device)
-        self.progress = Progress()
+        #: What plays: evaluated, saved as a checkpoint's `model`. The learner's own weights
+        #: without averaging.
+        self.playing = copy.deepcopy(self.net) if cfg.average > 0 else self.net
+        self.progress = Progress() if payload is None or not resume else _progress(payload)
+        # Training decks start far above the evaluation decks (`eval_seed_root`), and a
+        # resumed run continues past every game played so far rather than replaying them.
+        base = TRAIN_SEEDS * (cfg.seed + 1) + self.progress.updates * cfg.n_envs * cfg.horizon
+        self.env = ttr_rust.VecEnv(cfg.map, 2, cfg.n_envs, base)
+        self.critic = (
+            nets.Critic(cfg.hidden[-1], self.env.hidden_size, list(cfg.critic)).to(self.device)
+            if cfg.critic
+            else None
+        )
+        self.learner = Learner(cfg, self.net, self.device, self.critic)
         frozen_mode = cfg.frozen_mode or (
             "greedy" if cfg.opponents.startswith("frozen:") else "sample"
         )
@@ -824,8 +965,8 @@ class Trainer:
             device=self.device,
             rng=np.random.default_rng(cfg.seed + 1),
         )
-        if resume:
-            self._restore(run.checkpoints / "latest.pt")
+        if resume and payload is not None:
+            self._restore(payload)
         elif cfg.opponents.startswith("frozen:"):
             target = cfg.opponents.partition(":")[2]
             self.league.add(target, step=0)
@@ -844,10 +985,6 @@ class Trainer:
         if cfg.ticket_bonus and (cfg.opponents != "scripted" or not cfg.ticket_shaping):
             raise ValueError("ticket_bonus needs ticket_shaping > 0 and scripted opponents")
         self.league.refresh()
-        # Training decks start far above the evaluation decks (`eval_seed_root`), and a
-        # resumed run continues past every game played so far rather than replaying them.
-        base = TRAIN_SEEDS * (cfg.seed + 1) + self.progress.updates * cfg.n_envs * cfg.horizon
-        self.env = ttr_rust.VecEnv(cfg.map, 2, cfg.n_envs, base)
         self.collector = Collector(cfg, self.env, self.league, self.device)
         self.rollout = Rollout(cfg, self.env, self.device)
         self.started = time.perf_counter()
@@ -860,7 +997,7 @@ class Trainer:
         payload: dict[str, Any] = {
             "arch": self.arch,
             "contract": self.contract.to_dict(),
-            "model": {k: v.detach().cpu() for k, v in self.net.state_dict().items()},
+            "model": _on_cpu(self.playing),
             "config": asdict(self.cfg),
             "step": self.progress.steps,
             "run": self.run.path.name,
@@ -868,21 +1005,29 @@ class Trainer:
         }
         if optimizer:
             payload |= {
+                # The learner's own weights, where the run carries on from; `model` is what plays.
+                "learner": _on_cpu(self.net),
                 "optimizer": self.learner.optim.state_dict(),
                 "progress": asdict(self.progress),
                 "league": self.league.state_dict(),
                 "rng": {"numpy": self.rng.bit_generator.state},
             }
+            if self.critic is not None and self.learner.critic_optim is not None:
+                payload["critic"] = _on_cpu(self.critic)
+                payload["critic_optimizer"] = self.learner.critic_optim.state_dict()
         return payload
 
     def _save(self, path: Path, optimizer: bool = True) -> None:
         checkpoint.save(path, self._payload(optimizer))
 
-    def _restore(self, path: Path) -> None:
-        payload = checkpoint.load(path)
-        self.net.load_state_dict(payload["model"])
+    def _restore(self, payload: dict[str, Any]) -> None:
+        """Carry on from a run's `latest.pt`. A run from before averaging has one set of
+        weights, `model`, which `__init__` has loaded."""
+        self.net.load_state_dict(payload.get("learner", payload["model"]))
         self.learner.optim.load_state_dict(payload["optimizer"])
-        self.progress = Progress(**payload["progress"])
+        if self.critic is not None and self.learner.critic_optim is not None:
+            self.critic.load_state_dict(payload["critic"])
+            self.learner.critic_optim.load_state_dict(payload["critic_optimizer"])
         if self.progress.entropy_coef > 0:
             self.learner.entropy_coef = self.progress.entropy_coef
         if self.learner.magnet is not None:
@@ -913,9 +1058,8 @@ class Trainer:
         return None
 
     def evaluate(self) -> dict[str, float]:
-        self.net.eval()
         result = panel.evaluate(
-            GreedyPolicy(self.net, self.device),
+            GreedyPolicy(self.playing, self.device),
             self.cfg.map,
             panel=self.cfg.eval_panel,
             seed_root=self.cfg.eval_seed_root,
@@ -928,7 +1072,7 @@ class Trainer:
         # compares this against the panel rating).
         for label, reference in self._references():
             v = panel.head_to_head(
-                GreedyPolicy(self.net, self.device),
+                GreedyPolicy(self.playing, self.device),
                 reference,
                 label,
                 self.cfg.map,
@@ -942,7 +1086,6 @@ class Trainer:
                 f"eval/vs_{label}/win": v.win_rate,
                 f"eval/vs_{label}/margin": v.margin,
             }
-        self.net.train()
         p = self.progress
         p.rating = {"elo": result.elo, "lo": result.lo, "hi": result.hi, "step": p.steps}
         p.last_eval_step = p.steps
@@ -990,9 +1133,10 @@ class Trainer:
             self.evaluate()
         while (reason := self.done()) is None:
             tick = time.perf_counter()
-            self.collector.collect(self.net, self.rollout)
+            self.collector.collect(self.net, self.rollout, self.critic)
             collected = time.perf_counter()
-            stats = self.learner.update(self.rollout, p.steps, self.rng)
+            stats = self.learner.update(self.rollout, p.steps, self.rng, self.elapsed() / 60)
+            self._average()
             updated = time.perf_counter()
             samples = int(self.rollout.valid.sum())
             p.steps += samples
@@ -1039,6 +1183,14 @@ class Trainer:
         self.run.log("end", p.steps, {"reason": reason, "time/minutes": self.elapsed() / 60})
         return reason
 
+    @torch.no_grad()
+    def _average(self) -> None:
+        """Move what plays a small step towards the learner."""
+        if self.playing is self.net:
+            return
+        for mean, now in zip(self.playing.parameters(), self.net.parameters(), strict=True):
+            mean.lerp_(now, 1.0 - self.cfg.average)
+
     def _housekeeping(self, stats: dict[str, float]) -> None:
         """After each update: the magnet, the league's pool, evaluation, checkpoints."""
         cfg, p = self.cfg, self.progress
@@ -1077,6 +1229,14 @@ class Trainer:
         now = time.perf_counter()
         self.progress.seconds += now - self.started
         self.started = now
+
+
+def _on_cpu(net: torch.nn.Module) -> dict[str, torch.Tensor]:
+    return {k: v.detach().cpu() for k, v in net.state_dict().items()}
+
+
+def _progress(payload: dict[str, Any]) -> Progress:
+    return Progress(**payload["progress"])
 
 
 def train(cfg: TrainConfig, *, resume: str | None = None, root: Path | None = None) -> Path:

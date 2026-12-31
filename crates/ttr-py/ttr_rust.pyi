@@ -301,6 +301,9 @@ class VecEnv:
         """Fill `out` (`n_envs * obs_size` float32s) in place. Nothing is copied."""
 
     def observe_seat(self, player: int, out: Buffer) -> None: ...
+    @property
+    def hidden_size(self) -> int: ...
+    def observe_hidden(self, out: Buffer) -> None: ...
     def legal_masks(self, out: Buffer) -> None:
         """Fill `out` (`n_envs * n_actions` bytes) in place. Nothing is copied."""
 

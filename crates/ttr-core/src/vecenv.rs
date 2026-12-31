@@ -386,6 +386,37 @@ impl VecEnv {
             .for_each(|((state, cache), slot)| obs::encode_cached(state, player, slot, cache));
     }
 
+    /// Floats per environment in [`VecEnv::observe_hidden`].
+    pub fn hidden_size(&self) -> usize {
+        (self.game.cfg.n_players - 1) * obs::private_range(self.game.board.name).len()
+    }
+
+    /// Write what the acting seat cannot see of the others into `out`, `len() * hidden_size()`
+    /// floats: each opponent's cards and tickets ([`obs::private_range`]) as its own
+    /// observation shows them, whoever acts next first.
+    ///
+    /// For a value network in training. Nothing that chooses a move may read it.
+    pub fn observe_hidden(&mut self, out: &mut [f32]) {
+        let hidden = self.hidden_size();
+        assert_eq!(out.len(), self.states.len() * hidden);
+        let private = obs::private_range(self.game.board.name);
+        let obs_size = self.obs_size;
+        self.states
+            .par_iter()
+            .zip(self.caches.par_iter_mut())
+            .zip(out.par_chunks_mut(hidden))
+            .for_each_init(
+                || vec![0.0f32; obs_size],
+                |scratch, ((state, cache), slot)| {
+                    let (me, n) = (usize::from(state.current_player()), state.n_players());
+                    for (i, part) in slot.chunks_mut(private.len()).enumerate() {
+                        obs::encode_private_cached(state, (me + 1 + i) % n, scratch, cache);
+                        part.copy_from_slice(&scratch[private.clone()]);
+                    }
+                },
+            );
+    }
+
     /// Encoder-cache lookups so far across every environment, as (hits, misses).
     pub fn encoder_cache_stats(&self) -> (u64, u64) {
         self.caches
@@ -582,6 +613,34 @@ mod tests {
             }
             for (i, (a, b)) in env.states().iter().zip(&singles).enumerate() {
                 assert_eq!(a.state_hash(), b.state_hash(), "env {i} diverged from solo");
+            }
+        }
+    }
+
+    #[test]
+    fn the_hidden_view_is_each_opponents_own_cards_and_tickets() {
+        for (map, n) in [("usa", 2), ("mini", 3)] {
+            let g = game(map, n);
+            let mut env = VecEnv::new(g, 6, 90);
+            let mut rng = policy_stream(5);
+            let private = obs::private_range(map);
+            let mut hidden = vec![0.0f32; env.len() * env.hidden_size()];
+            let mut whole = vec![0.0f32; env.obs_size()];
+            for _ in 0..80 {
+                env.observe_hidden(&mut hidden);
+                for (state, slot) in env.states().iter().zip(hidden.chunks(hidden.len() / 6)) {
+                    let me = usize::from(state.current_player());
+                    for (i, part) in slot.chunks(private.len()).enumerate() {
+                        obs::encode(state, (me + 1 + i) % n, &mut whole);
+                        assert_eq!(part, &whole[private.clone()]);
+                    }
+                }
+                let actions: Vec<u16> = env
+                    .states()
+                    .iter()
+                    .map(|s| s.sample_legal(&mut rng).unwrap_or(0))
+                    .collect();
+                env.step(&actions).unwrap();
             }
         }
     }
