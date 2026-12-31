@@ -38,6 +38,7 @@ Ride (US map) over enough games to be sure.
 | Dec 30 | First agent trained with the offer visible | It chooses sensibly, still rushes, and is no stronger |
 | Dec 30 | A night of self-play from scratch | 2143. Beats every October agent at least 95% of the time, and finishes a ticket a game |
 | Dec 30 | First games between a person and a learned agent | One win each. The loss exposed a blind spot, and look-ahead that sees it beats the plain agent two games in three |
+| Dec 30 | A friend of Edwin's plays it too | They lose two of three, the first by a slip on the last turn |
 | Dec 30 | Look-ahead becomes an agent people can play, and the web client gets a bigger map | 66% against the plain agent over 340 games. Its win rates turn out far too rosy |
 
 ## Decisions, and why
@@ -206,6 +207,12 @@ no gain against H6. Against people we don't know yet.
 - **Edwin and the night's agent have won one game each** (Dec 30): 129 to 89, then 94 to 100. Edwin
   finished all five tickets, the agent two of four. The agent outscored Edwin on routes both times.
   The longest route went to the winner both times, once by a single train.
+- **A friend of Edwin's lost two of three to it** the same evening: 92 to 97, 91 to 108, then 118 to
+  67. The first was theirs to win. On their last turn they drew tickets, had to keep one they couldn't
+  finish, and lost 10 points. Drawing cards instead wins it 102 to 97.
+- **Over all five games the agent leads 3 to 2, yet people score more:** 105 points to 92 on average.
+  People finished 14 of their 15 tickets, the agent 4 of 10. It outscored them on routes every time,
+  by 92 to 69 on average. The longest route went to the winner in all five.
 - **Edwin watched the race, not the map.** They took an opponent low on trains to be finished
   connecting and just laying track for points. That's right for H6: once down to 8 trains, it joins
   two pieces of its track 4% of the time. The night's agent does so 37% of the time. A habit learned

@@ -41,6 +41,21 @@ back" in the next entry). With the tickets it really held, 600 redeals of the ca
 The order is the same, and about twice as much was at stake. Script and output:
 `runs/2026-12-30-first-games` (`turn61.py`).
 
+**Three more games against a person.** A friend of Edwin's played the plain agent, on the old, smaller
+map. All rated, and the friend moved first each time. The games are in `runs/play-friends.db`.
+
+| | game 1: friend | agent | game 2: friend | agent | game 3: friend | agent |
+| --- | --- | --- | --- | --- | --- | --- |
+| routes | 48 | 100 | 65 | 82 | 78 | 96 |
+| tickets | +44, 4 of 5 | −13, 0 of 2 | +26, 3 of 3 | +16, 2 of 2 | +30, 2 of 2 | −29, 0 of 2 |
+| longest route | 0 (25 trains) | 10 (31) | 0 (30) | 10 (34) | 10 (39) | 0 (38) |
+| total | 92 | **97** | 91 | **108** | **118** | 67 |
+
+Game 1 turned on the friend's last move. With the final round under way they drew tickets, and the
+cheapest of the three cost them 10. Drawing cards wins 102–97, and the best claim open to them wins
+106–97. The page said "Final round: 2 turns left", which counts the turn of each player, so it's easy
+to think one more is coming.
+
 ---
 
 ## 2026-12-30 — The agent looks ahead, and a person can play it

@@ -5,9 +5,9 @@ PLAN.md §14.3 changes to match. The history and evidence are in [lab_notebook.m
 
 ## The short version
 
-You and the night's agent have won one game each. Two games can't say who is better, but they
-showed a weak spot: it can leave a gap in its own track for turns on end, and it rarely blocks
-yours.
+You and the night's agent have won one game each, and your friend lost two of three to it. Five games
+can't say who is better, but yours showed a weak spot: it can leave a gap in its own track for turns
+on end, and it rarely blocks yours.
 
 The same agent can now look ahead. Late in the game it plays every legal move out many times on
 guesses at what it can't see, then picks. That version beats the plain agent about two games in
@@ -39,6 +39,10 @@ Against H6, you and the agent look about level. Against each other, so far you a
 | **Total** | **129** | 89 | | 94 | **100** |
 
 It builds better-paying routes. You finish your tickets: five of five, to its two of four.
+
+**Your friend's three games look the same.** They lost 92 to 97 and 91 to 108, then won 118 to 67. They
+finished nine of ten tickets, to its two of six. The first game was theirs until the last turn, when
+they drew tickets and had to keep one they couldn't finish. Drawing cards wins it 102 to 97.
 
 PLAN.md's finish line for this phase has four parts:
 
@@ -205,6 +209,6 @@ Wi-Fi, with no password.
 ## Keep these files safe
 
 The night's agent, your games against it, your friend's games, look-ahead's test games, a copy of
-October's runs and a copy of your nine games against H6 are all in one git-ignored folder: `runs/` in the worktree
-`.claude/worktrees/eager-driscoll-1a583f`. Cleaning up that worktree would delete them. I'd move
-them into `runs/` in the main checkout.
+October's runs and a copy of your nine games against H6 are all in one git-ignored folder: `runs/`
+in the worktree `.claude/worktrees/eager-driscoll-1a583f`. Cleaning up that worktree would delete
+them. I'd move them into `runs/` in the main checkout.
