@@ -93,8 +93,7 @@ uv run ttr bench       # engine throughput, one thread and all performance cores
 uv run ttr bench --suite agents   # microseconds per decision, per heuristic
 uv run ttr arena       # round robin over every tier, recorded to runs/results.db
 uv run ttr leaderboard # refit ratings over everything recorded
-uv run ttr serve       # play and watch the heuristics at http://127.0.0.1:8000
-make web               # build the browser client it serves (Node >= 22.12, once per change)
+uv run ttr serve       # play and watch the heuristics at http://127.0.0.1:8000 (Node >= 22.12)
 ```
 
 A Rust toolchain is required: `uv sync` builds the engine's extension, `ttr_rust`, as a
@@ -117,12 +116,14 @@ to it.
 ### The web client
 
 `web/` is the browser client: Svelte and TypeScript, built by Vite into
-`ticket_to_ride/ui/web/static/` (gitignored), which `ttr serve` serves. Node is needed only
-to build it -- 22.12 or later; `web/.nvmrc` names 24 (`nvm install 24`).
+`ticket_to_ride/ui/web/static/` (gitignored), which `ttr serve` serves. `ttr serve` builds it
+first whenever `web/` is not what it was last built from, so a server never starts with an old
+page. Node is needed only for that -- 22.12 or later; `web/.nvmrc` names 24 (`nvm install 24`).
 
 ```bash
-make web               # npm ci (when the lockfile changed) + the production build
 uv run ttr serve       # then open http://127.0.0.1:8000
+make web               # npm ci (when the lockfile changed) + the production build, by itself: a
+                       # server already running picks it up on reload
 make web-dev           # or: the dev server on :5173, hot reload, proxying /api and /ws to ttr serve
 cd web && npm run check && npm test   # svelte-check and vitest
 ```

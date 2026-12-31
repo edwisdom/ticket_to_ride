@@ -203,8 +203,9 @@ def create_app(
         target = (static / path).resolve()
         if path and target.is_file() and target.is_relative_to(static.resolve()):
             return FileResponse(target)
-        # A client-side route: the single-page app takes it from here.
-        return FileResponse(index)
+        # A client-side route: the single-page app takes it from here. The page names the build's
+        # files, so a browser must ask for it every time, or it can go on showing an old build.
+        return FileResponse(index, headers={"Cache-Control": "no-cache"})
 
     return app
 
