@@ -8,8 +8,8 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 ## 2026-12-30 — The ticket box opens beside the map, and can be moved
 
 Edwin could not look at the board while choosing tickets, because the box lay on it. It now opens
-over the end of the side column, which is never the map, and its header drags it anywhere in the
-window, by mouse or touch.
+in the corner of the window where it hides the least of the map, and its header drags it anywhere
+in the window, by mouse or touch.
 
 | window | map hidden before | now | what the box covers instead |
 | --- | --- | --- | --- |
@@ -17,22 +17,27 @@ window, by mouse or touch.
 | 930 × 800 | 87% | 0 | the log and the last lines of "On the table" |
 | 768 × 1024 | 96% | 0 | part of the log |
 
-- **One box for every size.** It is as wide as the side column (`--side` in `GameScreen.svelte`),
-  with two tickets to a row and the buttons in the fourth place. A smaller window wraps and
-  scrolls it: all three tickets and both buttons stay in reach down to 300 × 180.
-- **One rule places it** (`web/src/game/placement.ts`, with tests): the nearest spot to where the
-  player put it that keeps all of it in the window. A smaller window brings it along, and a larger
-  one gives it its place back. The tab keeps the spot for the rest of the game, through a reload.
+- **It measures the map and knows nothing of the layout** (`web/src/game/placement.ts`, with
+  tests), because the layout was being rebuilt at the same time. Four corners are enough to look
+  at: no other spot in the window hides less. The bottom right one goes first, and gives way only
+  to one that hides a hundredth of the map less. With the map moved by hand to the right or to the
+  bottom of the page, the box opened across from it.
+- **Once moved, it stays where the player put it**, or as near to that as keeps all of it in the
+  window. A smaller window brings it along, and a larger one gives it its place back. The tab keeps
+  the spot for the rest of the game, through a reload.
+- **One box for every size**, with two tickets to a row and the buttons in the fourth place. The
+  tickets shrink in a narrow window. With one to a row the box grew tall there, and in the new
+  layout hid 39% of the map at 375 × 667. What does not fit scrolls: all three tickets and both
+  buttons stay in reach down to 300 × 180.
 - **The header cancels its own press, and has to.** Pulled quickly off the top bar, the box
   uncovered the "Play" link, and Chrome dragged that link instead: it looks for something to drag
   where the button went down, after the box has left.
 
 Checked by playing: opening tickets and a later draw at each width, dragged by mouse and by touch
 emulation in Chrome, and at 930 by mouse in WebKit, Safari's engine. Not tried on a real phone or
-tablet.
-
-The map itself is still small in a narrow window, because the side column keeps its 360 px: 536 px
-wide at 930 and 374 at 768, with the city names in type of about 4.5 and 3 px.
+tablet. The same games pass with the new layout merged in (`f5e43f8`), where the box hides none of
+the map at 15 of 17 window sizes, upright phones included. The other two are 700 × 600, with 2%
+hidden, and 667 × 375, with 80%: that layout leaves the map only 130 px wide there.
 
 ---
 
