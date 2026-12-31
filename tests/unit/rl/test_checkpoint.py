@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -130,6 +131,7 @@ def test_an_older_checkpoint_is_an_opponent_and_a_starting_point(
     latest = checkpoint.load(path / "checkpoints" / "latest.pt")
     assert latest["step"] >= 1500
     assert (latest["arch"], latest["contract"]) == (older["arch"], older["contract"])
+    assert json.loads((path / "manifest.json").read_text())["contract"] == older["contract"]
     assert any(not torch.equal(v, older["model"][k]) for k, v in latest["model"].items())
 
 

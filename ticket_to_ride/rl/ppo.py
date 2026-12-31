@@ -645,7 +645,8 @@ class Learner:
         device: str,
         critic: nets.Critic | None = None,
     ) -> None:
-        if cfg.entropy != cfg.entropy_final and min(cfg.entropy, cfg.entropy_final) <= 0:
+        fades = cfg.anneal_steps > 0 or cfg.anneal_minutes > 0
+        if fades and cfg.entropy != cfg.entropy_final and min(cfg.entropy, cfg.entropy_final) <= 0:
             raise ValueError("entropy fades by equal ratios, so neither end of it can be 0")
         self.cfg = cfg
         self.net = net
@@ -686,7 +687,7 @@ class Learner:
         )
         w = 0.5 * (1.0 + math.cos(math.pi * frac))
         entropy = cfg.entropy
-        if entropy != cfg.entropy_final:
+        if frac > 0 and entropy != cfg.entropy_final:
             entropy *= (cfg.entropy_final / cfg.entropy) ** frac
         return cfg.lr_final + (cfg.lr - cfg.lr_final) * w, entropy
 
@@ -702,6 +703,9 @@ class Learner:
             ent_coef = self.entropy_coef
         for group in self.optim.param_groups:
             group["lr"] = lr
+        if self.critic_optim is not None:
+            for group in self.critic_optim.param_groups:
+                group["lr"] = cfg.critic_lr  # A resume restores the old one with the optimizer.
         batch, stats = self._batch(rollout)
         stats |= {"train/lr": lr, "train/entropy_coef": ent_coef}
         m = len(batch.rows)
@@ -1026,6 +1030,8 @@ class Trainer:
         self.net.load_state_dict(payload.get("learner", payload["model"]))
         self.learner.optim.load_state_dict(payload["optimizer"])
         if self.critic is not None and self.learner.critic_optim is not None:
+            if "critic" not in payload:
+                raise ValueError("this run has no critic: start a new one from it with `--init`")
             self.critic.load_state_dict(payload["critic"])
             self.learner.critic_optim.load_state_dict(payload["critic_optimizer"])
         if self.progress.entropy_coef > 0:
@@ -1247,11 +1253,13 @@ def train(cfg: TrainConfig, *, resume: str | None = None, root: Path | None = No
         run.note_resume({"overrides": asdict(cfg)})
     else:
         device = resolve_device(cfg.device)
+        # A network trained further keeps the inputs it started with (`Trainer`).
+        board = contract(cfg.map, 2).to_dict()
         manifest = {
             "device": device,
             "torch": torch.__version__,
             "obs_version": ttr_rust.obs_version(),
-            "contract": contract(cfg.map, 2).to_dict(),
+            "contract": checkpoint.load(cfg.init)["contract"] if cfg.init else board,
             "kind": "ppo",
         }
         run = Run.create(cfg.name, asdict(cfg), manifest, **({"root": root} if root else {}))

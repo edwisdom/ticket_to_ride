@@ -197,7 +197,9 @@ def test_the_fades_end_where_they_should_by_steps_or_by_the_clock() -> None:
     learner.cfg = replace(cfg, anneal_steps=0)
     assert learner.schedule(10**9) == pytest.approx((1e-3, 0.2)), "off"
     with pytest.raises(ValueError, match="equal ratios"):
-        Learner(tiny(entropy_final=0.0), net, "cpu")
+        Learner(replace(cfg, entropy_final=0.0), net, "cpu")
+    unfaded = Learner(tiny(entropy=0.0), net, "cpu")
+    assert unfaded.schedule(10**9)[1] == 0.0, "no bonus at all is a constant like any other"
 
 
 def test_the_critic_learns_alone_first_and_never_joins_what_plays(tmp_path: Path) -> None:
@@ -254,6 +256,19 @@ def test_what_plays_is_the_average_and_a_resume_carries_on_from_the_learner(
     assert resumed.critic is not None
     for k, v in latest["critic"].items():
         torch.testing.assert_close(resumed.critic.state_dict()[k], v)
+
+    faster = Trainer(replace(cfg, steps=512, critic_lr=0.01), Run.open(run.path), resume=True)
+    faster.train()
+    faster.run.close()
+    assert faster.learner.critic_optim is not None
+    assert faster.learner.critic_optim.param_groups[0]["lr"] == 0.01, "the new setting holds"
+
+
+def test_a_run_without_a_critic_cannot_be_resumed_with_one(tmp_path: Path) -> None:
+    cfg = tiny(steps=128, eval_every=0)
+    path = train(cfg, root=tmp_path)
+    with pytest.raises(ValueError, match="no critic"):
+        Trainer(replace(cfg, critic=(16,)), Run.open(path), resume=True)
 
 
 def test_forced_ticket_draws_explore_and_leave_the_keep_to_the_learner(tmp_path: Path) -> None:
