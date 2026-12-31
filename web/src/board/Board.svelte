@@ -145,6 +145,8 @@
         onclick={() => canPick && onselect?.(seg.index)}
         onkeydown={(e) => canPick && (e.key === 'Enter' || e.key === ' ') && onselect?.(seg.index)}
       >
+        <!-- A route is one thing to point at and click, the gaps between its spaces included. -->
+        <polyline class="gaps" points={seg.cars.map(([x, y]) => `${x},${y}`).join(' ')} stroke-width={CW} />
         {#each seg.cars as [x, y, deg], k (k)}
           {@const L = seg.carLength}
           <g transform="translate({x} {y}) rotate({deg})">
@@ -261,6 +263,10 @@
     width: 100%;
     height: auto;
   }
+  .gaps {
+    fill: none;
+    stroke: transparent;
+  }
   .space {
     stroke-width: 1.2;
   }
@@ -297,7 +303,7 @@
     stroke: #fff4cf;
     stroke-width: 2.4;
   }
-  .segment:focus-visible {
+  .segment:focus {
     outline: none;
   }
   .segment:focus-visible .space {
