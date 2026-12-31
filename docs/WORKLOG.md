@@ -5,6 +5,37 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-30 — The ticket box opens beside the map, and can be moved
+
+Edwin could not look at the board while choosing tickets, because the box lay on it. It now opens
+over the end of the side column, which is never the map, and its header drags it anywhere in the
+window, by mouse or touch.
+
+| window | map hidden before | now | what the box covers instead |
+| --- | --- | --- | --- |
+| 1500 × 900 | 24% | 0 | most of the log |
+| 930 × 800 | 87% | 0 | the log and the last lines of "On the table" |
+| 768 × 1024 | 96% | 0 | part of the log |
+
+- **One box for every size.** It is as wide as the side column (`--side` in `GameScreen.svelte`),
+  with two tickets to a row and the buttons in the fourth place. A smaller window wraps and
+  scrolls it: all three tickets and both buttons stay in reach down to 300 × 180.
+- **One rule places it** (`web/src/game/placement.ts`, with tests): the nearest spot to where the
+  player put it that keeps all of it in the window. A smaller window brings it along, and a larger
+  one gives it its place back. The tab keeps the spot for the rest of the game, through a reload.
+- **The header cancels its own press, and has to.** Pulled quickly off the top bar, the box
+  uncovered the "Play" link, and Chrome dragged that link instead: it looks for something to drag
+  where the button went down, after the box has left.
+
+Checked by playing: opening tickets and a later draw at each width, dragged by mouse and by touch
+emulation in Chrome, and at 930 by mouse in WebKit, Safari's engine. Not tried on a real phone or
+tablet.
+
+The map itself is still small in a narrow window, because the side column keeps its 360 px: 536 px
+wide at 930 and 374 at 768, with the city names in type of about 4.5 and 3 px.
+
+---
+
 ## 2026-12-30 — The first games against a person, and a test of look-ahead
 
 Edwin played the night's agent twice and each won once. The game the agent won turned on a gap in
