@@ -119,6 +119,22 @@ a move, and it has to imagine the other side's tickets at random, because nothin
 them. *How it turned out:* built properly, it repeats the trial (66% over 340 games) and still shows
 no gain against H6. Against people we don't know yet.
 
+**Look ahead only once someone is down to 30 trains** (Dec 30). We tried starting at 12, 20 and 30 trains. 30
+did best, at 65.5% against 58%, and nothing earlier got a clean test. Edwin asked on December 31 why it doesn't
+cover the whole game. *What it costs:* the first 38 of about 54 decisions a game are made without it. *Why it isn't as
+arbitrary as it looks:* the guess reads track, and early on there is hardly any. It finds DeepTTR's real tickets
+no better than chance until DeepTTR is down to about 35 trains, then 3 times better at 30, 7 times at 20 and 21
+times at the end (40 games). An early look also takes 2.3 times as long. *What others do:* DeepTTR's network learned
+from look-ahead first at every stage, then only below 25 trains, then from the first route on. That last step took 4.4
+million games and left its rating where it was, though it beat its former self 55% of the time. Its lessons were also
+noisier: three in ten were no better than the move they replaced, against one in ten before. Libratus, in poker,
+searched from the third of four betting rounds. The Stratego program guesses and searches before every move. *How it turned out:* a match that looks
+from the first move on is running.
+
+**Keep look-ahead out of training** (Dec 30). Training plays about 600 games and takes 16 gradient steps a second.
+Looking ahead at every late move would take some 15 seconds of one core for each game, about a thousand times fewer
+games. *Cost:* the network never learns what look-ahead finds, so it has to be found again in every game.
+
 **Guess the tickets before anything else** (Dec 31). Look-ahead won 58% with random tickets and 85% with
 the real ones, the widest gap we have measured. Stratego's authors saw the same: search added 123 Elo with
 a learned guess and 53 with one that ignored how the opponent plays. *What we chose:* weigh every possible
@@ -214,6 +230,10 @@ beating it would prove less once we had trained on it.
   it worth 4. But both of those already lost nine games in ten, which left no room for more. Against
   DeepTTR, where games are close, it gains 16. A change should be tested where games are close, or measured in
   rating points.
+- **A judge that sees every card can't replace playing on.** The second night trained a value network that sees
+  both hands. We let it score each move in 100 imagined deals instead of playing them out. It took half the time and
+  changed nearly twice as many moves, but each change lost about 13 points of win rate. The changes that come from playing
+  on gain 14 (295 positions from 22 games, checked by playing on with the real tickets).
 - **Its look-ahead is far too optimistic.** At 538 late positions, from games that split evenly, it
   gave the side to move 83%. Told the other side's real tickets, it said 54%. Tickets dealt at random
   seldom fit the track that side has built, so it looks worse off than it is. Comparing moves still
@@ -423,6 +443,9 @@ leaves its network's move 0.7 times a game instead of 2.2, and blocks hardly mor
 | H6 | 88.5% | 93.8% | +116 [49, 193] | 400 |
 | An early version of the first night's network | 90.2% | 93.5% | +78 [14, 151] | 500 |
 
+*How much a better guess could add.* Told DeepTTR's real tickets, the same agent wins 65.6% of the same 500 games.
+That is 6.4 ± 4.6 points more than with the guess, which already brings about 70% of what knowing them would.
+
 *It isn't a fair match yet.* DeepTTR can look ahead too, and here it didn't. A look takes its large network about 10
 seconds on this laptop, so 100 games would need about 14 hours. Its author doesn't say what look-ahead adds. In
 the one game we timed, it changed a single move of 52.
@@ -537,8 +560,10 @@ read once. The details are in the folder `2026-12-31-ticket-guessing`.
 - How good is the night's agent against a strong person who is taking their time? Two quick games
   with Edwin can't say.
 - Would practice with bigger hands of tickets close the gap to DeepTTR?
+- Does looking ahead from the first move help, or only from about 30 trains on?
+- Would the network play better if it also had to guess the other side's tickets at every position?
+- How much of what look-ahead finds can the network learn to play by itself?
 - Which is stronger when both look ahead, DeepTTR or ours?
 - How strong is DeepTTR against people? Nobody has published games that say.
 - What limits it now: the training time, the schedule, the size of the network?
 - How strong are the best two-player US-map players, and how would we get games with them?
-- Would self-play that looks ahead teach the network to block, so that it needs less look-ahead?

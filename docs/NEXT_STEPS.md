@@ -22,7 +22,8 @@ else.
    random.
 2. **Play the new agent.** Your games are still the test that counts.
 3. **Play DeepTTR with both sides looking ahead.** That's the match that tells us which program is better.
-4. **If practice isn't enough, build the map into the network.** That needs a rented GPU.
+4. **Teach the network what look-ahead finds.** Then it plays those moves by itself, at once and all game long.
+5. **If all that isn't enough, build the map into the network.** That needs a rented GPU.
 
 ## Where we stand
 
@@ -79,8 +80,13 @@ Three checks tell us quickly whether it works, and each takes minutes:
 **I'd keep DeepTTR as a test and never train against it.** Training on a copy of it might close the gap
 faster. But it's the only outside test we have, and beating it would prove less afterwards.
 
-**The catch:** the agent may get worse before it gets better, as it did on the first night. And it's one
-run, so luck will play a part.
+**The same run could teach it to guess your tickets.** Today only look-ahead guesses, and only from 30 trains on.
+The network itself is never asked what you hold. It could be, at every position, as an extra task in training,
+which costs next to nothing. DeepTTR's network does this, but I haven't found a clean measurement of what it
+brings. It belongs with the bigger hands: while both sides always hold two cheap tickets, there is little to guess.
+
+**The catch:** the agent may get worse before it gets better, as it did on the first night. It's one run, so
+luck will play a part. And with two changes at once we couldn't say which one helped.
 
 ### 2. Play the new agent
 
@@ -99,7 +105,22 @@ little weaker and about five times faster, so I'd start there.
 I don't know how much look-ahead adds for DeepTTR. Its author doesn't say. In the one game I timed, it
 changed a single move of 52.
 
-### 4. Build the map into the network
+### 4. Teach the network what look-ahead finds
+
+Look-ahead wins us 22 more games in 100 against DeepTTR's network, but it has to find the same ideas again in every
+game. It never touches training, because looking at every late move would leave us about a thousand times
+fewer games.
+
+A teacher is cheaper. Look-ahead checks a small share of the training moves, and where it finds a clearly better
+one, the network learns that move. DeepTTR did this. In the two phases where it began, its rating rose from 990 to
+1226, though those phases also brought new opponents and 5 million more games. A Hanabi program that copied its
+look-ahead kept about a quarter of the gain. So I'd expect part of it, and look-ahead would still add to the
+stronger network.
+
+It has to be built first. A look also needs to get cheaper: two thirds of its time goes into asking the network
+about 22,000 positions, and 85% of what the network reads there is zeros that could be skipped.
+
+### 5. Build the map into the network
 
 Ours reads the board as one long list of numbers. DeepTTR's reads each route, city and ticket as a thing
 of its own, and knows which of them touch. It is also 17 times larger. If practice stalls, this is what
@@ -112,7 +133,7 @@ I'd try next. It's too slow to train here, so I'd price a rented GPU first and a
 | A mix of training opponents (the style league, Phase 6.1) | DeepTTR trained that way, so it's worth trying if practice alone isn't enough |
 | Guessing your cards as well as your tickets | It's the next most useful guess, and the ticket guess has paid off: 16 more wins in 100 against DeepTTR. I'd still close the ticket gap first |
 | Deleting half of the ticket guess | One half reads only our own network and helps against nobody else. It's worth keeping only if the network is to learn from look-ahead |
-| Learning from look-ahead's choices | The network could learn blocks that way. DeepTTR did this, but its last 4 million games of it brought almost nothing |
+| A better guess at your tickets | Knowing DeepTTR's real tickets would win us only about 6 more games in 100 than guessing them does |
 | Memory of past moves | Worth trying once longer training stops helping |
 | More players, other maps | The same recipe should run there. First make sure of this one |
 
@@ -134,7 +155,7 @@ show yet that it wins games by it.
 
 ## Questions for you
 
-1. How should we close the gap to DeepTTR's network: practice, training against it, or a new network?
+1. What should tonight's training include: bigger hands, guessing your tickets as well, or lessons from look-ahead?
 2. Would you play about ten games against the new agent, at your own pace?
 3. Who should it have to beat? You, a top-ranked online player, several of them?
 
