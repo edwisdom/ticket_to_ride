@@ -1,0 +1,248 @@
+"""Look-ahead: late in the game, a network checks its move by playing on.
+
+A learned agent (`agent.py`) plays its network's favourite move. This one does the same until
+either side is down to 30 trains, and from then on:
+
+1. It tries every legal move, each route with one payment, the network's favourite. A try
+   deals again what the mover cannot see (`State.resample_from_infoset`), makes the move, and
+   lets the network play both seats greedily to the end. Every move is tried on the same
+   redeals, so moves are compared on the same luck.
+2. Every move gets 12 redeals. The best five, and the network's own, get 100 fresh ones.
+3. It leaves the network's move only for one that wins at least 5 games in 100 more, and by
+   more than 2.5 standard errors.
+
+The rule and its numbers are those of the trial that scored 0.66 against the same network
+without it (docs/WORKLOG.md, 2026-12-30).
+
+**A decision depends on what its seat can see, the game's id, the seat and the turn, and on
+nothing else.** The redeals come from a stream named by those, never from one that runs on
+from the last decision, so the same question always gets the same answer. The web server
+needs that: it rebuilds and reviews a game by asking for every past decision again
+(PLAN.md §14.2).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from collections.abc import Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, field, replace
+from pathlib import Path
+
+import numpy as np
+import ttr_rust
+
+from ticket_to_ride.rl import agent
+from ticket_to_ride.rl.agent import Candidate, Explanation, GreedyPolicy, LearnedAgent
+
+#: Late positions in the behaviour probe, one from each game from `agent.PROBE_SEED_ROOT` on.
+#: Fixed, like that probe: changing it makes every look-ahead agent a new player.
+PROBE_LOOKS = 8
+
+
+@dataclass(frozen=True)
+class Rule:
+    """When to look ahead, how hard, and what it takes to leave the network's move."""
+
+    #: It looks once either side has this many trains or fewer.
+    trains: int = 30
+    #: Redeals every move is screened on.
+    screen: int = 12
+    #: How many moves the screening keeps, besides the network's own.
+    finalists: int = 5
+    #: Fresh redeals for those.
+    deals: int = 100
+    #: The gain in win rate it takes to change the move, and in standard errors of the gain.
+    min_gain: float = 0.05
+    min_errors: float = 2.5
+    #: What a point of final margin adds to a move's win rate when moves are ranked.
+    margin_weight: float = 0.001
+
+
+RULE = Rule()
+
+
+@dataclass(frozen=True)
+class Look:
+    """One decision: the move to play, the network's own, and how the last moves standing did."""
+
+    chosen: int
+    own: int
+    #: The moves of the final round. Empty when it did not look.
+    moves: list[int] = field(default_factory=list)
+    #: Per move and redeal: 1 for a win, 0.5 for a draw, 0 for a loss.
+    win: np.ndarray = field(default_factory=lambda: np.empty((0, 0)))
+    #: Per move and redeal: the final score difference.
+    margin: np.ndarray = field(default_factory=lambda: np.empty((0, 0)))
+
+
+class LookAheadAgent(LearnedAgent):
+    """A checkpoint that looks ahead late in the game: a bot for the web server
+    (`registry.Bot`) and a player for matches (`eval/lockstep.py`'s `PositionPolicy`)."""
+
+    TIER = "look"
+
+    def __init__(self, path: str | Path, rule: Rule | None = None) -> None:
+        super().__init__(path)
+        if self.contract.n_players != 2:  # noqa: PLR2004 -- what "the other side" means
+            raise ValueError(f"{path}: look-ahead plays two-player games only")
+        self.rule = rule or RULE
+        self.policy = GreedyPolicy(self.net)
+        self.game = ttr_rust.Game(self.contract.map_name, self.contract.n_players)
+        #: Per action, the route it claims; `None` for any other move.
+        self.route = [
+            self.game.decode_action(action).segment
+            for action in range(self.game.num_distinct_actions)
+        ]
+        self.game_id = 0
+
+    def begin_game(self, seat: int, game_id: int) -> None:
+        super().begin_game(seat, game_id)
+        self.game_id = game_id
+
+    def act(self, state: ttr_rust.State) -> int:
+        return self.look(state, self.game_id).chosen
+
+    def act_positions(self, states: Sequence[ttr_rust.State], game_ids: Sequence[int]) -> list[int]:
+        """One move per position, each decided exactly as the server's bot would decide it."""
+        with ThreadPoolExecutor(ttr_rust.performance_threads()) as pool:
+            return [look.chosen for look in pool.map(self.look, states, game_ids)]
+
+    def explain(self, state: ttr_rust.State, top_k: int = 8) -> Explanation:
+        """The network's own explanation until it looks; then each move's win rate, the one
+        played first."""
+        look = self.look(state, self.game_id)
+        if not look.moves:
+            return super().explain(state, top_k)
+        alone = super().explain(state, self.contract.n_actions)
+        of_network = {c.action: [*c.terms, *c.facts] for c in alone.candidates}
+        candidates = [
+            Candidate(
+                action=move,
+                total=float(win.mean()),
+                rule=None,
+                terms=[("win_rate", float(win.mean()))],
+                facts=[("mean_margin", float(margin.mean())), *of_network[move]],
+            )
+            for move, win, margin in zip(look.moves, look.win, look.margin, strict=True)
+        ]
+        candidates.sort(key=lambda c: (c.action != look.chosen, -c.total))
+        return replace(
+            alone,
+            chosen=look.chosen,
+            rule="look_ahead_agrees" if look.chosen == look.own else "look_ahead_overrules",
+            context=[*alone.context, ("playouts", float(self.rule.deals))],
+            candidates=candidates[:top_k],
+        )
+
+    # -- the rule --------------------------------------------------------
+
+    def look(self, state: ttr_rust.State, game_id: int) -> Look:
+        """Decide `state` for the seat to move in game `game_id`."""
+        logits, _, _ = self._forward(state)
+        own = int(logits.argmax())
+        if min(state.trains) > self.rule.trains:
+            return Look(own, own)
+        moves = self._moves(state, logits.numpy())
+        if len(moves) == 1:
+            return Look(own, own)
+
+        rng = _stream(state, game_id)
+        if len(moves) > self.rule.finalists + 1:
+            worth = self._worth(*self._play_out(state, moves, self.rule.screen, rng))
+            best = np.argsort(-worth, kind="stable")[: self.rule.finalists]
+            moves = [moves[i] for i in best]
+            if own not in moves:
+                moves.append(own)
+        win, margin = self._play_out(state, moves, self.rule.deals, rng)
+        best = int(self._worth(win, margin).argmax())
+        clear = self._is_clear(win[best] - win[moves.index(own)])
+        return Look(moves[best] if clear else own, own, moves, win, margin)
+
+    def _moves(self, state: ttr_rust.State, logits: np.ndarray) -> list[int]:
+        """Every legal move, each route with the one payment the network likes best."""
+        best: dict[tuple[str, int], int] = {}
+        for action in state.legal_actions():
+            route = self.route[action]
+            key = ("move", action) if route is None else ("route", route)
+            if key not in best or logits[action] > logits[best[key]]:
+                best[key] = action
+        return list(best.values())
+
+    def _play_out(
+        self, state: ttr_rust.State, moves: list[int], n: int, rng: ttr_rust.Rng
+    ) -> tuple[np.ndarray, np.ndarray]:
+        """`(win, margin)` of every move on the same `n` redeals, a row per move."""
+        seat = state.current_player()
+        deals = [state.resample_from_infoset(seat, rng) for _ in range(n)]
+        env = ttr_rust.VecEnv.from_states(self.game, deals * len(moves))
+        env.step(np.repeat(moves, n).tolist())
+        obs = np.zeros((env.n_envs, env.obs_size), dtype=np.float32)
+        mask = np.zeros((env.n_envs, env.n_actions), dtype=np.uint8)
+        actions = np.zeros(env.n_envs, dtype=np.int64)
+        while not all(over := env.terminal_flags()):
+            live = np.flatnonzero(np.frombuffer(over, dtype=np.uint8) == 0)
+            env.observe_current(obs)
+            env.legal_masks(mask)
+            actions[live] = self.policy.act_batch(obs[live], mask[live])
+            env.step(actions.tolist())
+
+        returns = np.zeros((env.n_envs, 2), dtype=np.float32)
+        env.returns(returns)
+        win = (returns[:, seat].astype(np.float64) + 1.0) / 2.0
+        scores = np.array(env.final_scores(), dtype=np.float64).reshape(-1, 2)
+        margin = scores[:, seat] - scores[:, 1 - seat]
+        return win.reshape(len(moves), n), margin.reshape(len(moves), n)
+
+    def _worth(self, win: np.ndarray, margin: np.ndarray) -> np.ndarray:
+        """What moves are ranked by: how often each wins, then by how much."""
+        return win.mean(axis=1) + self.rule.margin_weight * margin.mean(axis=1)
+
+    def _is_clear(self, gain: np.ndarray) -> bool:
+        """Whether `gain`, a win-rate difference per redeal, is large enough to act on and more
+        than luck."""
+        error = gain.std() / np.sqrt(len(gain))
+        mean = gain.mean()
+        return bool(mean >= self.rule.min_gain and mean > self.rule.min_errors * error)
+
+
+def _stream(state: ttr_rust.State, game_id: int) -> ttr_rust.Rng:
+    """The redeals' stream for one decision: a seat decides once per turn and phase."""
+    seat = state.current_player()
+    return ttr_rust.Rng.stream(game_id, "look-ahead", seat, state.turn, state.phase)
+
+
+def fingerprint(path: str | Path) -> tuple[str, str, str]:
+    """`agent.fingerprint` of a checkpoint that looks ahead: `(params_hash, behaviour_hash,
+    map)`.
+
+    The rule's numbers join the weights. The first decision it looks at in each of a few games
+    against itself joins the probe games: the move, and the first redeal behind it. A changed
+    sampler plays differently in the long run, and could still leave every one of so few moves
+    standing.
+    """
+    params, behaviour, map_name = agent.fingerprint(path)
+    bot = LookAheadAgent(path)
+    states, seeds = [], []
+    for seed in range(agent.PROBE_SEED_ROOT, agent.PROBE_SEED_ROOT + PROBE_LOOKS):
+        state = bot.game.new_initial_state(seed)
+        while not state.is_terminal() and min(state.trains) > bot.rule.trains:
+            state.step(LearnedAgent.act(bot, state))
+        if not state.is_terminal():
+            states.append(state)
+            seeds.append(seed)
+    redeals = [
+        state.resample_from_infoset(state.current_player(), _stream(state, seed)).position_hash()
+        for state, seed in zip(states, seeds, strict=True)
+    ]
+    moves = bot.act_positions(states, seeds)
+    return (
+        _digest([params, asdict(bot.rule)], 16),
+        _digest([behaviour, redeals, moves], 8),
+        map_name,
+    )
+
+
+def _digest(value: object, size: int) -> str:
+    return hashlib.blake2b(json.dumps(value, sort_keys=True).encode(), digest_size=size).hexdigest()

@@ -109,6 +109,9 @@ class Explanation:
 class LearnedAgent:
     """A checkpoint behind the interface the web server seats (`registry.Bot`)."""
 
+    #: What its explanations call it.
+    TIER = "ppo"
+
     def __init__(self, path: str | Path) -> None:
         payload = checkpoint.load(path)
         self.net = checkpoint.model(payload, "cpu")
@@ -160,7 +163,7 @@ class LearnedAgent:
         ]
         clipped = min(max(margin, -0.999999), 0.999999)
         return Explanation(
-            tier="ppo",
+            tier=self.TIER,
             seat=state.current_player(),
             phase=state.phase_name,
             chosen=candidates[0].action,

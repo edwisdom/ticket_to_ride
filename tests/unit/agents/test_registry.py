@@ -37,8 +37,9 @@ def test_random_is_an_alias_for_h0() -> None:
 def test_an_unknown_agent_is_refused_by_name() -> None:
     with pytest.raises(ValueError, match="unknown agent 'h9'"):
         parse_spec("h9")
-    with pytest.raises(ValueError, match="names no checkpoint"):
-        parse_spec("ppo:")
+    for text in ("ppo:", "look:"):
+        with pytest.raises(ValueError, match="names no checkpoint"):
+            parse_spec(text)
 
 
 def test_the_spec_text_round_trips() -> None:
@@ -74,11 +75,15 @@ def test_a_spec_builds_the_agent_it_names() -> None:
     assert bot.act(state) in state.legal_actions()
 
 
-def test_a_learned_spec_names_a_checkpoint_and_a_missing_one_says_so() -> None:
-    """`ppo:` parses without torch; building, identifying or seating one needs the file.
-    The rest is `tests/unit/rl/test_learned_agent.py`, which needs torch."""
-    spec = parse_spec("ppo:runs/x/best.pt")
-    assert (spec.family, spec.checkpoint, spec.name) == ("ppo", "runs/x/best.pt", "PPO (best)")
+@pytest.mark.parametrize(("family", "name"), [("ppo", "PPO"), ("look", "PPO + look-ahead")])
+def test_a_learned_spec_names_a_checkpoint_and_a_missing_one_says_so(
+    family: str, name: str
+) -> None:
+    """A learned spec parses without torch; building, identifying or seating one needs the
+    file. The rest is `test_learned_agent.py` and `test_lookahead.py` in `tests/unit/rl/`,
+    which need torch."""
+    spec = parse_spec(f"{family}:runs/x/best.pt")
+    assert (spec.family, spec.checkpoint, spec.name) == (family, "runs/x/best.pt", f"{name} (best)")
     assert spec.learned and not parse_spec("h3").learned
     for use in (spec.build, spec.identity, spec.player):
         with pytest.raises(FileNotFoundError, match=r"runs/x/best\.pt"):

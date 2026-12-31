@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+
 import numpy as np
+import ttr_rust
 
 from ticket_to_ride.eval.lockstep import play_lineup, play_lineups
 from ticket_to_ride.eval.panel import evaluate, head_to_head
@@ -52,6 +55,27 @@ def test_two_learned_players_take_turns_in_python() -> None:
     played = play_lineup("mini", 2, [a, b], seed_root=11, blocks=5)
     assert played.n_games == 10
     assert (played.seats["n_keep"] >= 1).all()  # both seats kept their opening tickets
+
+
+def test_a_player_handed_positions_plays_the_games_of_one_handed_observations() -> None:
+    """The same rule both ways, "the first legal move", against a tier and against itself."""
+
+    class ByObservation:
+        def act_batch(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
+            return mask.argmax(axis=1)
+
+    class ByPosition:
+        def act_positions(
+            self, states: Sequence[ttr_rust.State], game_ids: Sequence[int]
+        ) -> list[int]:
+            assert [state.seed for state in states] == list(game_ids)
+            return [min(state.legal_actions()) for state in states]
+
+    seen, handed = ByObservation(), ByPosition()
+    theirs = play_lineups("mini", 2, [[seen, "h2"], [seen, seen]], seed_root=70, blocks=6)
+    mine = play_lineups("mini", 2, [[handed, "h2"], [handed, seen]], seed_root=70, blocks=6)
+    for a, b in zip(theirs, mine, strict=True):
+        assert a.n_games == 12 and a.final_hash == b.final_hash
 
 
 def test_the_panel_reads_on_the_anchored_scale() -> None:
