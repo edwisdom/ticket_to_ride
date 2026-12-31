@@ -38,6 +38,7 @@ Ride (US map) over enough games to be sure.
 | Dec 30 | First agent trained with the offer visible | It chooses sensibly, still rushes, and is no stronger |
 | Dec 30 | A night of self-play from scratch | 2143. Beats every October agent at least 95% of the time, and finishes a ticket a game |
 | Dec 30 | First games between a person and a learned agent | One win each. The loss exposed a blind spot, and look-ahead that sees it beats the plain agent two games in three |
+| Dec 30 | Look-ahead becomes an agent people can play, and the web client gets a bigger map | 66% against the plain agent over 340 games. Its win rates turn out far too rosy |
 
 ## Decisions, and why
 
@@ -69,7 +70,9 @@ luck of the draw and first-player advantage from comparisons.
 
 **A web client instead of a terminal one** (Oct 17). Edwin wanted to play and watch. *How it
 turned out:* a person playing found weaknesses that bot-against-bot games hadn't shown.
-Edwin beat H3 by 123–4, which led to a stronger H3 (+36).
+Edwin beat H3 by 123–4, which led to a stronger H3 (+36). Edwin's games against a learned agent
+changed the client in turn: the map was too small to follow, so on December 30 it grew to fill half to
+two thirds of the window, with the player's ticket cities lit on it.
 
 **Improve H3 in place** (Oct 18). No frozen copy of the old one was kept. *Cost:* every
 earlier rating is on an older scale.
@@ -104,6 +107,12 @@ out:* the strongest agent so far, and the first that plays its tickets.
 20 times October's kept play too loose, so we used 10 times. *How it turned out:* right about the
 settings, wrong about the outcome. All three trials were losing their tickets, and the night's
 run kept them. Judged by its ten-minute version, the idea would have been dropped.
+
+**Look-ahead before more training** (Dec 30). PLAN.md had search last. A trial that took an afternoon
+beat the plain agent two games in three without any training, so it went first. *Cost:* up to a second
+a move, and it has to imagine the other side's tickets at random, because nothing in it can guess
+them. *How it turned out:* built properly, it repeats the trial (66% over 340 games) and still shows
+no gain against H6. Against people we don't know yet.
 
 ## What we observed
 
@@ -168,6 +177,11 @@ run kept them. Judged by its ten-minute version, the idea would have been droppe
   in three against itself. Against H6, whose habits it guesses wrong, we saw no gain.
 - **Knowing the other side's tickets would be worth more still:** 85% instead of 58%, with the
   same look-ahead. In October, bots told the tickets gained about 10 Elo from blocking with them.
+- **Its look-ahead is far too optimistic.** At 538 late positions, from games that split evenly, it
+  gave the side to move 83%. Told the other side's real tickets, it said 54%. Tickets dealt at random
+  seldom fit the track that side has built, so it looks worse off than it is. Comparing moves still
+  works, but in nearly half of all looks the first choice already scores over 95%, which leaves no
+  room for a better move to show.
 - **It never learned to draw extra tickets, and that may not matter yet.** A late-draw rule bolted
   onto it broke even at best. Against itself it finishes in 64 turns, which leaves a late ticket
   little time to pay.
@@ -285,8 +299,15 @@ ticket and take the longest route. On turn 61 Edwin had the cards to take that r
 drew a ticket instead, the agent joined its halves on the next turn, and it won by 6.
 
 **How we found it.** We replayed the position hundreds of times with the hidden cards dealt again,
-trying every legal move. Taking the route won 94% of the time and drawing a ticket 52%. With the
-cards as they really lay, Edwin would have won 96 to 76.
+trying every legal move. Edwin's chances, over 600 replays of each:
+
+| Move on turn 61 | With the tickets the agent really held | With its tickets dealt at random |
+|---|---|---|
+| Claim Helena to Salt Lake City | 89% | 96% |
+| Claim Denver to Helena, the agent's own choice there | 16% | 75% |
+| Draw a ticket, as Edwin did | 9% | 54% |
+
+With the cards as they really lay, Edwin would have won 96 to 76.
 
 **Why Edwin missed it.** Edwin wasn't looking there. They were playing quickly and watching how fast
 the agent ran out of trains, and assumed its track was already connected. See "About people".
@@ -296,11 +317,13 @@ the block no real chance (about 10⁻²¹), and it left its own gap open for ten
 blocks are rare, about one every two games, so a gap seldom gets punished. That's our explanation,
 not something we've tested.
 
-**The tool misled us first.** The first replays called 35 of the last 80 decisions clear mistakes,
-most of them big ones. They were dealing the hidden cards again but keeping the opponent's real
-tickets. With those hidden too it was 19, and none of the agent's six cost more than 20 points of
-win rate. The test that settled it was real games: look-ahead against the plain agent, with nothing
-revealed.
+**The tool misled us twice.** Keeping the opponent's real tickets judges a player on what they couldn't
+know: that way, 35 of the last 80 decisions looked like clear mistakes. So we dealt the tickets at
+random too, which left 19, and quoted the win rates in the last column as Edwin's chances for half a
+day. Those were wrong in the other direction. What settled it was asking how games from such positions
+really ended: 50% for the side to move, where replays with the real tickets said 54% and replays with
+random ones 83%. Neither figure had looked wrong on its own. The claim that look-ahead helps never
+rested on them: it comes from whole games with nothing revealed.
 
 ## Other things that went wrong
 
@@ -329,8 +352,8 @@ revealed.
   ten minutes of self-play from scratch beat it 86% of the time.
 - **A short test or a fair one.** Ten-minute trials are cheap. They also said no to a question
   whose answer, after a night, was yes.
-- **Training or thinking.** A night of training made the agent. A second of thought per move made
-  it better the same day. Thinking also shows what training missed.
+- **Training or thinking.** A night of training made the agent. A fraction of a second of thought per
+  move made it better the same day. Thinking also shows what training missed.
 - **Proof or questions.** Exact checks are satisfying and caught real bugs. They also made us
   feel safer than we were.
 - **Strictness or continuity.** Old checkpoints refuse to load when the input changes. That
@@ -348,6 +371,7 @@ revealed.
 | How fast ticket draws disappear | [data/2026-12-30-ticket-draws.csv](data/2026-12-30-ticket-draws.csv) |
 | How close unseen tickets are for Edwin, H6 and the agents | WORKLOG, 2026-12-30 |
 | What look-ahead is worth, by when it starts and whether tickets are known | WORKLOG, 2026-12-30 |
+| How rosy the look-ahead's win rates are, by trains left | WORKLOG, 2026-12-30, and `2026-12-30-look-ahead`, below |
 | The board at turn 61 of Edwin's second game, with the gap marked | `play-copy.db` in `2026-12-30-first-games`, below |
 | Strength and tickets finished through the night, as the variety bonus fades | [data/2026-12-30-self-play-night.csv](data/2026-12-30-self-play-night.csv) |
 | The same for the trials that lost their tickets | [data/2026-12-30-self-play-trials.csv](data/2026-12-30-self-play-trials.csv) |
@@ -358,12 +382,13 @@ October's curve: 356 at the start, 1518 at 10M decisions, 1654 at 20M, 1739 at 3
 **These files are not in git.** October's runs are in
 `.claude/worktrees/game-ui-heuristic-testing-faef81/runs` and Edwin's games against H6 in
 `.claude/worktrees/rtk-removal-f18a26/runs/play.db`. There is one copy of both, in
-`.claude/worktrees/eager-driscoll-1a583f/runs/backup-october`. Everything from December 29 and 30
-is in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`, `2026-12-30-first-games`,
-`20261230-001513-offer-visible-nogit` and `20261230-013142-selfplay-night-nogit`, whose `checks/`
-holds the night's final agent (also at `champions/self-play-night.pt`, the name it has in the
-game). Games people play against it go in `play.db` there. Cleaning up that worktree would delete
-them all. The 123–4 win over the old H3 isn't in any of these databases, only in the worklog.
+`.claude/worktrees/eager-driscoll-1a583f/runs/backup-october`. Everything from December 29 and 30 is
+in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`, `2026-12-30-first-games`,
+`2026-12-30-look-ahead`, `20261230-001513-offer-visible-nogit` and
+`20261230-013142-selfplay-night-nogit`, whose `checks/` holds the night's final agent (also at
+`champions/self-play-night.pt`, the name it has in the game). Games people play against it go in
+`play.db` there. Cleaning up that worktree would delete them all. The 123–4 win over the old H3
+isn't in any of these databases, only in the worklog.
 
 ## Related work
 
@@ -384,7 +409,8 @@ We have found no published claim of a superhuman Ticket to Ride bot, after one s
 - How good is the night's agent against a strong person who is taking their time? Two quick games
   with Edwin can't say.
 - Does look-ahead still help against someone whose habits it can't predict?
-- Can the network learn to guess the other side's tickets, and how much of the 85% would that buy?
+- How well can the other side's tickets be guessed from its track, by a rule or by a network, and how
+  much of the 85% would that buy?
 - What limits it now: the training time, the schedule, the size of the network?
 - How strong are the best two-player US-map players, and how would we get games with them?
 - Would self-play that looks ahead teach the network to block, so that it needs less look-ahead?

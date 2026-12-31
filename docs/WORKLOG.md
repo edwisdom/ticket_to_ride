@@ -5,6 +5,44 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2026-12-30 — Four branches merged, and the odds at turn 61 corrected
+
+The four entries below were built side by side, each on its own branch, and are now together: the
+look-ahead agent, the bigger map with lit ticket cities, the movable ticket box, and the player's
+own points.
+
+- **One conflict could have gone unnoticed.** The new layout removed the line the points sat on.
+  Taking the layout's side everywhere is right, and it silently drops the points from the play
+  screen: the type check, the tests and the build all still pass. They are now a row of the players'
+  table (`SeatTable.svelte`).
+- **Checked by playing the merged version** through a server of its own, at 1500 × 850, 1280 × 720,
+  930 × 1180 and 768 × 1024: opening tickets, a later ticket draw, the box dragged to every edge, a
+  claim by clicks, a finished ticket, the final scores, a watched game and a review. The points on
+  screen matched the engine's each time.
+- **A click between two car spaces did nothing.** Only the spaces themselves answered to the pointer.
+  The whole route does now. This was older than the new map.
+- **A test left Python in another folder.** `test_exploiters.py` changed folder for good, so 13 tests
+  after it failed whenever the whole suite ran at once with torch installed. Also older than these
+  branches.
+- **A look takes 0.16 s as a rule and 0.95 s at worst** on a quiet laptop (45 looks in four games).
+  With every core busy, one took 20 s. Fewer threads are slower when it is quiet, and did not
+  rescue it when it was not.
+
+**The odds at turn 61.** The first-games entry below gives Edwin's three moves 94%, 75% and 52%. Those
+come from dealing the agent's tickets at random, which flatters the side to move (see "What holds it
+back" in the next entry). With the tickets it really held, 600 redeals of the cards each:
+
+| Edwin's move | tickets as they were | tickets dealt at random |
+| --- | --- | --- |
+| Helena – Salt Lake City, the block | 0.890 ± 0.025 | 0.955 ± 0.017 |
+| Denver – Helena, the agent's choice | 0.158 ± 0.029 | 0.750 ± 0.035 |
+| draw tickets, as played | 0.088 ± 0.023 | 0.535 ± 0.040 |
+
+The order is the same, and about twice as much was at stake. Script and output:
+`runs/2026-12-30-first-games` (`turn61.py`).
+
+---
+
 ## 2026-12-30 — The agent looks ahead, and a person can play it
 
 The trial below is now an agent. `look:<checkpoint>` is the same network looking ahead late in the

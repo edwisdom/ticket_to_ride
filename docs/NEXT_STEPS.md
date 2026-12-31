@@ -1,8 +1,7 @@
 # What to try next, and why
 
-*Updated 2026-12-30, after your first two games against the night's agent. Still a proposal to argue
-with. Once we agree, PLAN.md §14.3 changes to match. The history and evidence are in
-[lab_notebook.md](lab_notebook.md).*
+*Updated 2026-12-30, late, once look-ahead was built. Still a proposal to argue with. Once we agree,
+PLAN.md §14.3 changes to match. The history and evidence are in [lab_notebook.md](lab_notebook.md).*
 
 ## The short version
 
@@ -10,14 +9,14 @@ You and the night's agent have won one game each. Two games can't say who is bet
 showed a weak spot: it can leave a gap in its own track for turns on end, and it rarely blocks
 yours.
 
-Its own network can already find many of the missing moves, if we let it look ahead. Late in the
-game it plays every legal move out many times on guesses at what it can't see, then picks. That
-version beats the plain agent about two games in three, with no new training.
+The same agent can now look ahead. Late in the game it plays every legal move out many times on
+guesses at what it can't see, then picks. That version beats the plain agent about two games in
+three, with no new training, and you can play it now.
 
 So search moves from last to first:
 
-1. **Build look-ahead into the agent.** A separate session is on it now. Then you play that one.
-2. **Teach it to guess your tickets.** Knowing them would be worth more than looking ahead is.
+1. **Play the look-ahead agent.** It's built, and your games are the real test.
+2. **Teach it to guess your tickets.** Today it imagines random ones, and that misleads it badly.
 3. **Train again, twice as long, with a new seed.** One long night, whenever the laptop is free.
 
 ## Where we stand
@@ -63,15 +62,19 @@ rule, as you do, it broke even at best.
 **The second one turned on Salt Lake City.** From turn 52 the agent's track was in two halves, north
 and south. By turn 60 one more claim, Helena to Salt Lake City, would join them, finish a ticket and
 take the longest route. On turn 61 you held three locomotives and could have taken that route first.
-I replayed that moment 250 times with the hidden cards dealt again:
+I replayed that moment 600 times with the hidden cards dealt again:
 
-| Your move on turn 61 | You win |
-|---|---|
-| Claim Helena to Salt Lake City | 94% |
-| Claim Denver to Helena, which the agent would have done in your seat | 75% |
-| Draw a ticket, as you did | 52% |
+| Your move on turn 61 | You win | If its tickets are guessed at random |
+|---|---|---|
+| Claim Helena to Salt Lake City | 89% | 96% |
+| Claim Denver to Helena, which the agent would have done in your seat | 16% | 75% |
+| Draw a ticket, as you did | 9% | 54% |
 
 With the cards as they really lay, the block wins the game 96 to 76.
+
+**I first gave you the wrong odds.** I told you 94%, 75% and 52%, using the last column's method.
+Random tickets rarely fit the track the agent has built, so it looked much worse off than it was. The
+first column keeps the tickets it really held. You couldn't see those, but you could see the gap.
 
 **Your reading of it was right for H6 and wrong for this agent.** You told me you were playing
 quickly, watching how fast it ran out of trains, and took it to be laying the last ones for points.
@@ -93,39 +96,51 @@ still improving, slowly, when it stopped.
 
 ## The steps
 
-### 1. Build look-ahead, then play it
+### 1. Play the look-ahead agent
 
-Here is what I tested, always with the other side's tickets hidden unless it says otherwise:
+A separate session built it, and I checked it in real games through the server. In the lobby it's
+called "PPO + look-ahead".
 
-| Look-ahead starts when either side has | Wins against the plain agent |
-|---|---|
-| 12 trains left | 58% |
-| 20 trains left | 58% |
-| 30 trains left | 66% |
-| 20 trains left, **and it can see the other side's tickets** | 85% |
+| | Games | It wins |
+|---|---|---|
+| Against the plain agent | 340 | 66% (62% to 70%) |
+| Against H6 | 200 | 87%, where the plain agent wins 86% |
 
-It changes about one move a game and takes about a second a move. None of it is in the main code
-yet. Building it means:
+It looks once either side is down to 30 trains, and changes about one move a game. A look takes about
+0.2 seconds, or 1 second at worst. Heavy work on the laptop slows it down: one move took 20 seconds
+while I was testing with every core busy.
 
-- Fix [resample.rs](../crates/ttr-core/src/resample.rs), which deals the opponent's cards again but
-  keeps their real tickets. The last row shows how badly that would fool us. A trial fix exists.
-- Make it an agent you can pick in the lobby.
+**The catch:** it plays best against itself, because then it knows exactly how its opponent will
+reply. Against H6, which plays differently, I can't see a gain. You play differently too. That makes
+your games the real test.
 
-**The catch:** it was playing itself, so it knew exactly how its opponent would reply. Against H6,
-which plays differently, it changed few moves and I couldn't measure a gain (88.5% with it, 86%
-without). You play differently too. That makes your games the real test.
-
-I'd save your next games for this version, and take your time over them in a full browser window,
-since a narrow one makes the map small. **What ten games can say:** if you win eight or more, it
-isn't there yet. If you win two or fewer, it's probably better than you. In between we'd need more.
+I'd save your next games for this version, and take your time over them. The map is bigger now and
+your ticket cities stay lit, so it should be easier to watch what it's building. **What ten games can
+say:** if you win eight or more, it isn't there yet. If you win two or fewer, it's probably better
+than you. In between we'd need more.
 
 ### 2. Teach it to guess the other side's tickets
 
-A person reads your track and guesses where you're heading. The agent doesn't. The last row of that
-table is cheating, but it shows how much a good guess could be worth. Self-play gives us millions of
-finished games with the answers in them to learn from.
+A person reads your track and guesses where you're heading. The agent doesn't. When it looks ahead, it
+deals you tickets at random, and most don't fit your track. So it thinks it's winning when it isn't:
 
-**The catch:** nobody guesses perfectly, so the real gain will be smaller than the table's.
+| At 538 late positions, the side to move | Wins |
+|---|---|
+| In the games as they really ended | 50% |
+| By its look-ahead, with random tickets | 83% |
+| By the same look-ahead, told the real tickets | 54% |
+
+In nearly half its looks, its first choice already seems to win more than 95% of the time. Then no
+other move can look better, even when one is.
+
+In my trial, the version told the real tickets won 85% of its games against the plain agent. The same
+version without them won 58%. That's cheating, but it shows how much a good guess could be worth.
+
+**Start simply:** deal tickets that fit the track it can see, before training anything. The table
+above takes a minute to repeat, so we'd know quickly whether it helps. If it does, teach the network
+to guess. Self-play gives us millions of finished games with the answers in them to learn from.
+
+**The catch:** nobody guesses perfectly, so the real gain will be smaller than the trial's.
 
 ### 3. Train again, twice as long, with a new seed
 
@@ -172,10 +187,10 @@ how it might learn to block.
 
 ## To start the games again
 
-Run these from this worktree. Yours, at http://localhost:8000:
+Run these from this worktree. Yours, at http://localhost:8000, with look-ahead first in the list:
 
 ```bash
-uv run ttr serve --agents ppo:runs/champions/self-play-night.pt,h6,h5,h3
+uv run ttr serve --agents look:runs/champions/self-play-night.pt,ppo:runs/champions/self-play-night.pt,h6,h5,h3
 ```
 
 Your friend's, at http://localhost:8001, with only the trained agent and a separate record of games:
@@ -189,7 +204,7 @@ Wi-Fi, with no password.
 
 ## Keep these files safe
 
-The night's agent, your games against it, your friend's games, a copy of October's runs and a copy
-of your nine games against H6 are all in one git-ignored folder: `runs/` in the worktree
+The night's agent, your games against it, your friend's games, look-ahead's test games, a copy of
+October's runs and a copy of your nine games against H6 are all in one git-ignored folder: `runs/` in the worktree
 `.claude/worktrees/eager-driscoll-1a583f`. Cleaning up that worktree would delete them. I'd move
 them into `runs/` in the main checkout.
