@@ -11,10 +11,10 @@
   import { onMount } from 'svelte';
   import { fade, type TransitionConfig } from 'svelte/transition';
   import BoardBackground from './BoardBackground.svelte';
-  import type { BoardModel, Segment } from './layout';
+  import type { BoardModel, LayoutCity, Segment } from './layout';
   import { couplings, scoreMarkers } from './geometry';
   import { PLAQUE, placeLabels } from './labels';
-  import { SEAT_COLORS, SWATCH, SYMBOL, seatColor } from './palette';
+  import { RAYS, SEAT_COLORS, SWATCH, SYMBOL, seatColor, type Light } from './palette';
   import { textWidth } from './measure';
   import { plural } from '../format';
 
@@ -26,7 +26,9 @@
     closed?: boolean[];
     /** Per seat, the score on the track. */
     scores?: number[];
-    /** Cities to point out, e.g. a hovered ticket's. */
+    /** Cities to keep lit: the ends of the tickets held. */
+    lit?: Map<string, Light>;
+    /** Cities to point out, e.g. a hovered ticket's: lit more than any. */
     highlight?: string[];
     /** Segments that can be clicked; none when absent. */
     selectable?: Set<number> | null;
@@ -41,6 +43,7 @@
     owner = [],
     closed = [],
     scores = [],
+    lit = new Map(),
     highlight = [],
     selectable = null,
     recent = null,
@@ -66,13 +69,15 @@
   onMount(() => {
     document.fonts.load(FACE).then(() => (fontsLoaded = true));
   });
+  /** How far a light reaches: as far as the lettering is large, and well clear of the dot. */
+  const beam = $derived(Math.max(lettering, 1.8 * layout.city_radius));
   const labels = $derived.by(() => {
     void fontsLoaded;
     return placeLabels(layout, lettering, (line) => (textWidth(line, FACE) / 100 + line.length * layout.label_tracking) * lettering);
   });
 
   let hovered = $state<number | null>(null);
-  const hot = $derived(new Set(highlight));
+  const hot = $derived(layout.cities.filter((c) => highlight.includes(c.name)));
   const hoveredSeg = $derived(hovered === null ? null : model.segments[hovered]);
 
   /** A train car lands on its space: dropped in, one car after another. */
@@ -115,8 +120,9 @@
       <filter id="{id}-shadow" x="-30%" y="-60%" width="160%" height="220%">
         <feGaussianBlur stdDeviation="1.6" />
       </filter>
-      <filter id="{id}-glow" x="-100%" y="-100%" width="300%" height="300%">
-        <feGaussianBlur stdDeviation="4" />
+      <filter id="{id}-glow" x="-60%" y="-60%" width="220%" height="220%">
+        <feDropShadow dx="0" dy="0" stdDeviation={beam * 0.35} flood-color="#ffb52e" />
+        <feDropShadow dx="0" dy="0" stdDeviation={beam * 0.15} flood-color="#ffb52e" />
       </filter>
     </defs>
 
@@ -190,21 +196,18 @@
       </g>
     {/each}
 
-    <!-- Cities, then their plaques, so a plaque is never under a dot. -->
-    {#each layout.cities as c (c.name)}
-      <g class="city" class:hot={hot.has(c.name)}>
-        {#if hot.has(c.name)}
-          <circle class="halo" cx={c.x} cy={c.y} r={layout.city_radius + 9} filter="url(#{id}-glow)" />
-        {/if}
-        <circle cx={c.x} cy={c.y} r={layout.city_radius} fill="#3a2214" />
-        <circle cx={c.x} cy={c.y} r={layout.city_radius - 1.8} fill="#f2e3bf" />
-        <circle cx={c.x} cy={c.y} r={layout.city_radius - 3.4} fill="#b8432c" />
+    {#snippet dot(c: LayoutCity, light: Light | 'hot' | undefined)}
+      <g class="city {light}" transform="translate({c.x} {c.y})" filter={light === 'hot' ? `url(#${id}-glow)` : undefined} pointer-events="none">
+        {#if light}<g transform="scale({beam})"><path class="rays" d={RAYS} /></g>{/if}
+        <circle r={layout.city_radius} fill="#3a2214" />
+        <circle r={layout.city_radius - 1.8} fill="#f2e3bf" />
+        <circle class="core" r={layout.city_radius - 3.4} />
       </g>
-    {/each}
-    {#each layout.cities as c (c.name)}
+    {/snippet}
+    {#snippet plaque(c: LayoutCity, light: Light | 'hot' | undefined)}
       {@const p = labels.get(c.name)!}
       <!-- A plaque may lie over a track, which must still be there to click. -->
-      <g class="plaque" class:hot={hot.has(c.name)} pointer-events="none" font-size={lettering} text-anchor={p.align}>
+      <g class="plaque {light}" pointer-events="none" font-size={lettering} text-anchor={p.align}>
         <rect x={p.x} y={p.y} width={p.w} height={p.h} rx={lettering * 0.15} />
         {#each p.lines as line, i (i)}
           {@const inset = PLAQUE.padX * lettering}
@@ -213,7 +216,16 @@
             y={p.y + (PLAQUE.padY + PLAQUE.cap + i * PLAQUE.line) * lettering}>{line}</text>
         {/each}
       </g>
-    {/each}
+    {/snippet}
+    <!-- Cities, then their plaques, so a plaque is never under a dot. -->
+    {#each layout.cities as c (c.name)}{@render dot(c, lit.get(c.name))}{/each}
+    {#each layout.cities as c (c.name)}{@render plaque(c, lit.get(c.name))}{/each}
+    <!-- The pointed-out ones are drawn again, larger, over a map gone dim. -->
+    {#if hot.length}
+      <rect class="dusk" x={layout.square} y={layout.square} width={W - 2 * layout.square} height={H - 2 * layout.square} pointer-events="none" transition:fade={{ duration: 140 }} />
+      {#each hot as c (c.name)}{@render dot(c, 'hot')}{/each}
+      {#each hot as c (c.name)}{@render plaque(c, 'hot')}{/each}
+    {/if}
 
     {#each markers as m (m.seat)}
       {@const c = seatColor(m.seat)}
@@ -292,15 +304,49 @@
     stroke: #fff4cf;
     stroke-width: 2.4;
   }
-  .halo {
-    fill: #ffd76a;
-    opacity: 0.9;
-    animation: pulse 1.4s ease-in-out infinite;
+  .core {
+    fill: #b8432c;
   }
-  @keyframes pulse {
-    50% {
-      opacity: 0.35;
+  /* Lights: a star around the dot, a gilded plaque. Outlined, so they show on any track or train,
+     and told from other cities, and from each other, by shape, size and frame as well as colour. */
+  .dusk {
+    fill: #1d1208;
+    opacity: 0.32;
+  }
+  .rays {
+    fill: #ffd23e;
+    stroke: #2b1206;
+    stroke-width: 1.6px;
+    stroke-linejoin: round;
+    vector-effect: non-scaling-stroke;
+  }
+  .bright .rays {
+    transform: scale(1.15);
+  }
+  .quiet .rays {
+    transform: scale(0.85);
+    fill: #efdca0;
+    stroke-width: 1.2px;
+  }
+  .hot .rays {
+    fill: #ffe45c;
+    stroke-width: 2px;
+    transform: scale(1.7);
+    animation: shine 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes shine {
+    from {
+      transform: scale(1.45);
     }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .hot .rays {
+      animation: none;
+    }
+  }
+  .bright .core,
+  .hot .core {
+    fill: #fffbe8;
   }
   .plaque rect {
     fill: #f6ecd0;
@@ -313,10 +359,29 @@
     letter-spacing: 0.03em;
     fill: #2e1d10;
   }
+  .plaque.quiet rect,
+  .plaque.bright rect,
   .plaque.hot rect {
-    fill: #ffe08a;
-    stroke: #8e2f22;
-    stroke-width: 1.6;
+    vector-effect: non-scaling-stroke;
+  }
+  .plaque.quiet rect {
+    fill: #f3dc98;
+    stroke-width: 1px;
+  }
+  .plaque.bright rect {
+    fill: #ffd23e;
+    stroke: #2b1206;
+    stroke-width: 1.6px;
+  }
+  .plaque.hot {
+    transform-box: fill-box;
+    transform-origin: center;
+    transform: scale(1.2);
+  }
+  .plaque.hot rect {
+    fill: #fff3a6;
+    stroke: #2b1206;
+    stroke-width: 2.2px;
   }
   .tip rect {
     fill: #2b1a10;

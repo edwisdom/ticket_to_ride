@@ -12,6 +12,7 @@
   import CardCounts from '../cards/CardCounts.svelte';
   import HandCard from '../cards/HandCard.svelte';
   import GameLog from '../game/GameLog.svelte';
+  import { litCities } from '../game/lights';
   import Market from '../game/Market.svelte';
   import PaymentPicker from '../game/PaymentPicker.svelte';
   import Reasoning from '../game/Reasoning.svelte';
@@ -127,6 +128,7 @@
           owner={view.owners}
           {closed}
           scores={view.seats.map((s) => s.score)}
+          lit={litCities(view, viewer, model)}
           highlight={pointing ?? []}
           selectable={claimable.size ? claimable : null}
           {recent}

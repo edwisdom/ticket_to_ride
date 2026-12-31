@@ -15,6 +15,10 @@
   }
   let { model, tickets, over = false, onpoint }: Props = $props();
 
+  /** The ticket with the focus stays pointed out when the mouse has moved on: a click or a tap
+   * holds it. */
+  let held: [string, string] | null = null;
+
   function state(t: TicketProgress): string {
     if (t.connected) return '✓ done';
     if (over) return '✗ failed';
@@ -31,9 +35,10 @@
           class:done={t.connected}
           class:lost={!t.connected && (over || t.remaining === null)}
           onmouseenter={() => onpoint?.([ticket.a, ticket.b])}
-          onmouseleave={() => onpoint?.(null)}
-          onfocus={() => onpoint?.([ticket.a, ticket.b])}
-          onblur={() => onpoint?.(null)}
+          onmouseleave={() => onpoint?.(held)}
+          onfocus={() => onpoint?.((held = [ticket.a, ticket.b]))}
+          onblur={() => onpoint?.((held = null))}
+          onclick={(e) => e.currentTarget.focus()}
         >
           <span class="points">{ticket.points}</span>
           <span class="cities">{ticket.a} – {ticket.b}</span>
@@ -69,7 +74,7 @@
     cursor: default;
   }
   button:hover:not(:disabled),
-  button:focus-visible {
+  button:focus {
     background: #ffe08a;
     filter: none;
   }

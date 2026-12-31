@@ -3,7 +3,7 @@
   import HandCard from '../cards/HandCard.svelte';
   import TicketCard from '../cards/TicketCard.svelte';
   import TrainCard from '../cards/TrainCard.svelte';
-  import { CARD_COLORS } from '../board/palette';
+  import { CARD_COLORS, type Light } from '../board/palette';
   import { layoutOnly, type BoardModel, type Layout } from '../board/layout';
   import usa from '../../../ticket_to_ride/data/layout/usa.json';
   import mini from '../../../ticket_to_ride/data/layout/mini.json';
@@ -36,6 +36,10 @@
     return { owner, closed };
   });
   let highlight = $state<string[]>([]);
+  const lit: Record<string, Map<string, Light>> = {
+    usa: new Map([['Los Angeles', 'bright'], ['New York', 'bright'], ['Atlanta', 'bright'], ['Denver', 'quiet'], ['Saint Louis', 'quiet']]),
+    mini: new Map([['Vancouver', 'bright'], ['El Paso', 'bright'], ['Denver', 'bright'], ['Helena', 'quiet'], ['Los Angeles', 'quiet']]),
+  };
   const tickets: Record<string, [string, string, number][]> = {
     usa: [
       ['Los Angeles', 'New York', 21],
@@ -62,7 +66,7 @@
     </nav>
   </header>
   {#key map}
-    <Board {model} owner={game.owner} closed={game.closed} scores={[37, 52]} {highlight} />
+    <Board {model} owner={game.owner} closed={game.closed} scores={[37, 52]} lit={lit[map]} {highlight} />
   {/key}
   <section class="row">
     {#each [...CARD_COLORS, 'locomotive'] as const as c (c)}
