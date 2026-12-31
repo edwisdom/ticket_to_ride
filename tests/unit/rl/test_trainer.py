@@ -4,16 +4,17 @@ every opponent mode -- on mini, on the CPU, in seconds."""
 from __future__ import annotations
 
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 pytestmark = pytest.mark.torch
-pytest.importorskip("torch")
+torch = pytest.importorskip("torch")
 
-from ticket_to_ride.rl import checkpoint  # noqa: E402 -- after the torch skip
-from ticket_to_ride.rl.ppo import TrainConfig, Trainer, train  # noqa: E402
+from ticket_to_ride.rl import checkpoint, nets  # noqa: E402 -- after the torch skip
+from ticket_to_ride.rl.ppo import Learner, TrainConfig, Trainer, train  # noqa: E402
 from ticket_to_ride.tracking import Run, read_metrics  # noqa: E402
 
 
@@ -180,6 +181,94 @@ def test_permanent_members_are_played_and_never_evicted(
     assert [m["label"] for m in members if m["permanent"]] == ["tiny"]
     assert sum(not m["permanent"] for m in members) == 1  # snapshots evicted to pool_size
     assert "league/p_tiny" in read_metrics(path, "update")[-1]
+
+
+def test_the_fades_end_where_they_should_by_steps_or_by_the_clock() -> None:
+    cfg = tiny(lr=1e-3, lr_final=1e-4, entropy=0.2, entropy_final=0.002, anneal_steps=1000)
+    net = nets.build(nets.arch(4, 2, [2]))
+    learner = Learner(cfg, net, "cpu")
+    assert learner.schedule(0) == pytest.approx((1e-3, 0.2))
+    # Halfway: the learning rate in the middle, the bonus a factor of ten from either end.
+    assert learner.schedule(500) == pytest.approx((5.5e-4, 0.02))
+    assert learner.schedule(5000) == pytest.approx((1e-4, 0.002))
+    learner.cfg = replace(cfg, anneal_minutes=60.0)
+    assert learner.schedule(0, minutes=30.0) == learner.schedule(500)
+    assert learner.schedule(500, minutes=1.0) == learner.schedule(500), "the further one decides"
+    learner.cfg = replace(cfg, anneal_steps=0)
+    assert learner.schedule(10**9) == pytest.approx((1e-3, 0.2)), "off"
+    with pytest.raises(ValueError, match="equal ratios"):
+        Learner(replace(cfg, entropy_final=0.0), net, "cpu")
+    unfaded = Learner(tiny(entropy=0.0), net, "cpu")
+    assert unfaded.schedule(10**9)[1] == 0.0, "no bonus at all is a constant like any other"
+
+
+def test_the_critic_learns_alone_first_and_never_joins_what_plays(tmp_path: Path) -> None:
+    """The value that sees both hands: only it moves during its warm-up, the policy moves
+    after, and a checkpoint's `model` is the plain network a player loads."""
+    cfg = tiny(steps=256, critic="16", critic_warmup=256, ticket_shaping=0.01, eval_every=0)
+    run = Run.create("tiny", asdict(cfg), {}, root=tmp_path)
+    trainer = Trainer(cfg, run)
+    assert trainer.critic is not None
+    start = {k: v.clone() for k, v in trainer.net.state_dict().items()}
+    trainer.train()
+    assert all(torch.equal(v, start[k]) for k, v in trainer.net.state_dict().items())
+    assert any(p.abs().sum() > 0 for p in trainer.critic.body[-1].parameters()), "it learned"
+
+    trainer.cfg = trainer.learner.cfg = replace(cfg, steps=512)
+    trainer.train()
+    assert any(not torch.equal(v, start[k]) for k, v in trainer.net.state_dict().items())
+    run.close()
+    updates = read_metrics(run.path, "update")
+    assert all(row["train/critic_loss"] > 0 for row in updates)
+    latest = checkpoint.load(run.path / "checkpoints" / "latest.pt")
+    assert set(latest["model"]) == set(start)
+    assert {"critic", "critic_optimizer", "learner"} <= set(latest)
+
+
+def test_what_plays_is_the_average_and_a_resume_carries_on_from_the_learner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cfg = tiny(steps=384, average=0.9, critic="16", eval_every=0)
+    run = Run.create("tiny", asdict(cfg), {}, root=tmp_path)
+    trainer = Trainer(cfg, run)
+    average = {k: v.clone() for k, v in trainer.net.state_dict().items()}
+    step = trainer.learner.update
+
+    def spy(*args: Any) -> dict[str, float]:
+        out = step(*args)
+        for k, v in trainer.net.state_dict().items():
+            average[k] += 0.1 * (v - average[k])
+        return out
+
+    monkeypatch.setattr(trainer.learner, "update", spy)
+    trainer.train()
+    run.close()
+    latest = checkpoint.load(run.path / "checkpoints" / "latest.pt")
+    for k, v in trainer.net.state_dict().items():
+        torch.testing.assert_close(latest["learner"][k], v)
+        torch.testing.assert_close(latest["model"][k], average[k])
+    assert any(not torch.equal(latest["model"][k], latest["learner"][k]) for k in average)
+
+    resumed = Trainer(cfg, Run.open(run.path), resume=True)
+    for k, v in latest["learner"].items():
+        torch.testing.assert_close(resumed.net.state_dict()[k], v)
+        torch.testing.assert_close(resumed.playing.state_dict()[k], latest["model"][k])
+    assert resumed.critic is not None
+    for k, v in latest["critic"].items():
+        torch.testing.assert_close(resumed.critic.state_dict()[k], v)
+
+    faster = Trainer(replace(cfg, steps=512, critic_lr=0.01), Run.open(run.path), resume=True)
+    faster.train()
+    faster.run.close()
+    assert faster.learner.critic_optim is not None
+    assert faster.learner.critic_optim.param_groups[0]["lr"] == 0.01, "the new setting holds"
+
+
+def test_a_run_without_a_critic_cannot_be_resumed_with_one(tmp_path: Path) -> None:
+    cfg = tiny(steps=128, eval_every=0)
+    path = train(cfg, root=tmp_path)
+    with pytest.raises(ValueError, match="no critic"):
+        Trainer(replace(cfg, critic=(16,)), Run.open(path), resume=True)
 
 
 def test_forced_ticket_draws_explore_and_leave_the_keep_to_the_learner(tmp_path: Path) -> None:

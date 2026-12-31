@@ -342,7 +342,7 @@ fn nothing_a_seat_cannot_see_is_in_its_observation() {
         }
         let mut hidden = vec![];
         for me in 0..state.n_players() {
-            let other = resample_from_infoset(state, me, rng);
+            let other = resample_from_infoset(state, me, None, rng);
             assert_eq!(
                 observe(&other, me),
                 observe(state, me),

@@ -18,10 +18,13 @@ use ttr_core::actions::{BLIND_SLOT, Decoded};
 use ttr_core::arena::{self, AgentSpec};
 use ttr_core::board::{FACEUP_SLOTS, GRAY, NO_SIBLING, UNREACHABLE};
 use ttr_core::config::{END_TRIGGER_TRAINS, RuleConfig};
+use ttr_core::hands;
 use ttr_core::heuristic::{Explanation, Heuristic, HeuristicParams, Tier};
-use ttr_core::resample::{assert_consistent, resample_from_infoset};
+use ttr_core::record::Record;
+use ttr_core::resample::{Odds, assert_consistent, resample_from_infoset};
 use ttr_core::rng::Pcg32;
 use ttr_core::state::{Game, State};
+use ttr_core::ticket_features;
 use ttr_core::vecenv::Seat;
 use ttr_core::vecenv::VecEnv;
 
@@ -135,6 +138,16 @@ impl PyGame {
         PyState {
             inner: self.inner.new_initial_state(seed),
         }
+    }
+
+    /// What `seat` has seen of the two-player game `state` is a position of: all that a guess at
+    /// the other side's tickets may read. Raises `ValueError` for a state that its seed and
+    /// history do not lead to, which is one whose game keeps no history, or a redeal.
+    fn record(&self, state: &PyState, seat: usize) -> PyResult<PyRecord> {
+        state.check_seat(seat)?;
+        Ok(PyRecord {
+            inner: Record::new(&self.inner, &state.inner, seat).map_err(PyValueError::new_err)?,
+        })
     }
 
     fn action_to_string(&self, action: u16) -> PyResult<String> {
@@ -387,12 +400,24 @@ impl PyState {
     /// Opponents' blind-drawn cards, their tickets and open offer, both decks and the next
     /// reshuffle are dealt again; the observer's hand, tickets and offer, the discard, the
     /// display and every public counter are reproduced exactly. Two documented
-    /// approximations -- reshuffle-boundary correlation, and tickets dealt uniformly whatever
-    /// a player's track suggests -- are described in `ttr_core::resample`.
-    fn resample_from_infoset(&self, observer: usize, rng: &mut PyRng) -> PyResult<Self> {
+    /// approximations -- reshuffle-boundary correlation, and tickets dealt evenly unless `odds`
+    /// say how likely each hand is -- are described in `ttr_core::resample`.
+    #[pyo3(signature = (observer, rng, odds=None))]
+    fn resample_from_infoset(
+        &self,
+        observer: usize,
+        rng: &mut PyRng,
+        odds: Option<&PyOdds>,
+    ) -> PyResult<Self> {
         self.check_seat(observer)?;
+        let odds = odds.map(|odds| &odds.inner);
+        if odds.is_some_and(|odds| !odds.fit(&self.inner, observer)) {
+            return Err(PyValueError::new_err(
+                "odds on a hand the other side cannot hold",
+            ));
+        }
         Ok(Self {
-            inner: resample_from_infoset(&self.inner, observer, &mut rng.inner),
+            inner: resample_from_infoset(&self.inner, observer, odds, &mut rng.inner),
         })
     }
 
@@ -589,6 +614,196 @@ impl PyState {
     }
 }
 
+/// What one seat has seen of a two-player game (`Game.record`): all that a guess at the other
+/// side's tickets may read. Tickets are masks, one bit each.
+#[pyclass(name = "Record", module = "ttr_rust", frozen)]
+pub struct PyRecord {
+    inner: Record,
+}
+
+#[pymethods]
+impl PyRecord {
+    /// How many tickets the other side holds.
+    #[getter]
+    fn held(&self) -> u32 {
+        self.inner.held
+    }
+
+    /// The tickets it may hold.
+    #[getter]
+    fn possible(&self) -> u32 {
+        self.inner.possible
+    }
+
+    /// The tickets it may have been offered at the opening.
+    #[getter]
+    fn offered(&self) -> u32 {
+        self.inner.offered
+    }
+
+    /// How many of them it kept.
+    #[getter]
+    fn kept(&self) -> u32 {
+        self.inner.kept
+    }
+
+    /// Its decisions since, oldest first; `None` where it chose tickets.
+    fn actions(&self) -> Vec<Option<u16>> {
+        self.inner.past.iter().map(|d| d.action).collect()
+    }
+
+    /// `ttr_core::hands::pair_waste`: int16, `n_tickets` squared.
+    fn pair_waste<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(
+            py,
+            &native_bytes(hands::pair_waste(&self.inner), i16::to_ne_bytes),
+        )
+    }
+
+    /// `ttr_core::hands::card_histories`: uint8, `[m, 1 + len(actions()), card types]`.
+    fn card_histories<'py>(
+        &self,
+        py: Python<'py>,
+        m: usize,
+        rng: &mut PyRng,
+    ) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &hands::card_histories(&self.inner, m, &mut rng.inner))
+    }
+
+    /// `ttr_core::hands::encode_decision`: what the other side saw at decision `i` had it held
+    /// each of `hands` (uint32) with the first of `cards` (uint8, a row each), then the first of
+    /// `hands` with each of `cards`. Fills `obs` (float32, a row each) and, for each of `cards`,
+    /// a row of `mask` (uint8). Raises `ValueError` for a choice of tickets.
+    fn encode_decision(
+        &self,
+        py: Python<'_>,
+        i: usize,
+        hands: PyBuffer<u32>,
+        cards: PyBuffer<u8>,
+        obs: &Bound<'_, PyAny>,
+        mask: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let Some(decision) = self.inner.past.get(i) else {
+            return Err(PyValueError::new_err(format!("no decision {i}")));
+        };
+        if decision.action.is_none() {
+            return Err(PyValueError::new_err(format!(
+                "decision {i} is a choice of tickets, and what it chose from is hidden"
+            )));
+        }
+        let (hands, cards) = (hands.to_vec(py)?, cards.to_vec(py)?);
+        let k = decision.before.board.n_card_types;
+        if hands.is_empty() || cards.is_empty() || cards.len() % k != 0 {
+            return Err(PyValueError::new_err(format!(
+                "need hands, and rows of {k} card counts"
+            )));
+        }
+        let (mut obs, mut mask) = (PyBuffer::<f32>::get(obs)?, PyBuffer::<u8>::get(mask)?);
+        let (size, n) = (
+            ttr_core::obs::observation_size(&decision.before),
+            decision.before.space.n,
+        );
+        let card_rows = cards.len() / k;
+        // SAFETY: `writable_slice` checks them; nothing below runs Python.
+        let obs = unsafe { writable_slice(&mut obs, (hands.len() + card_rows) * size, "obs")? };
+        // SAFETY: as above.
+        let mask = unsafe { writable_slice(&mut mask, card_rows * n as usize, "mask")? };
+        hands::encode_decision(&self.inner, i, &hands, &cards, obs, mask);
+        Ok(())
+    }
+
+    /// `ttr_core::hands::encode_opening`: what the other side saw at its opening choice had it
+    /// been offered each of `offers` (uint8, three a row), with each of `cards` in turn. Fills
+    /// `obs`, a row per offer, and `mask`, one row for them all.
+    fn encode_opening(
+        &self,
+        py: Python<'_>,
+        offers: PyBuffer<u8>,
+        cards: PyBuffer<u8>,
+        obs: &Bound<'_, PyAny>,
+        mask: &Bound<'_, PyAny>,
+    ) -> PyResult<()> {
+        let (offers, cards) = (offers.to_vec(py)?, cards.to_vec(py)?);
+        let opening = &self.inner.opening;
+        let k = opening.board.n_card_types;
+        if offers.len() % 3 != 0 || cards.is_empty() || cards.len() % k != 0 {
+            return Err(PyValueError::new_err(format!(
+                "need three tickets an offer, and rows of {k} card counts"
+            )));
+        }
+        let (mut obs, mut mask) = (PyBuffer::<f32>::get(obs)?, PyBuffer::<u8>::get(mask)?);
+        let size = ttr_core::obs::observation_size(opening);
+        // SAFETY: `writable_slice` checks them; nothing below runs Python.
+        let obs = unsafe { writable_slice(&mut obs, offers.len() / 3 * size, "obs")? };
+        // SAFETY: as above.
+        let mask = unsafe { writable_slice(&mut mask, opening.space.n as usize, "mask")? };
+        hands::encode_opening(&self.inner, &offers, &cards, obs, mask);
+        Ok(())
+    }
+
+    /// `ttr_core::ticket_features::features`: uint8.
+    fn features<'py>(&self, py: Python<'py>) -> Bound<'py, PyBytes> {
+        PyBytes::new(py, &ticket_features::features(&self.inner))
+    }
+
+    fn __repr__(&self) -> String {
+        format!(
+            "Record(seat={}, held={}, decisions={})",
+            self.inner.seat,
+            self.inner.held,
+            self.inner.past.len()
+        )
+    }
+}
+
+/// Numbers as the bytes numpy reads them from.
+fn native_bytes<T, const N: usize>(values: Vec<T>, bytes: impl Fn(T) -> [u8; N]) -> Vec<u8> {
+    values.into_iter().flat_map(bytes).collect()
+}
+
+/// `ttr_core::hands::score`: every hand of `k` of the `possible` tickets as a mask (uint32,
+/// ascending), and its score (float64): `single` for each ticket in it, `pair` for each two.
+#[pyfunction]
+fn score_hands<'py>(
+    py: Python<'py>,
+    possible: u32,
+    k: u32,
+    single: PyBuffer<f64>,
+    pair: PyBuffer<f64>,
+) -> PyResult<(Bound<'py, PyBytes>, Bound<'py, PyBytes>)> {
+    let (single, pair) = (single.to_vec(py)?, pair.to_vec(py)?);
+    let n = single.len();
+    if k > hands::LISTED || pair.len() != n * n || possible >> n.min(31) > 0 {
+        return Err(PyValueError::new_err(format!(
+            "hands of up to {} tickets, a score for each ticket and for each two",
+            hands::LISTED
+        )));
+    }
+    let (hands, scores) = hands::score(possible, k, &single, &pair);
+    Ok((
+        PyBytes::new(py, &native_bytes(hands, u32::to_ne_bytes)),
+        PyBytes::new(py, &native_bytes(scores, f64::to_ne_bytes)),
+    ))
+}
+
+/// How likely each hand of tickets is to be the other side's: what `resample_from_infoset`
+/// draws them from.
+#[pyclass(name = "Odds", module = "ttr_rust", frozen)]
+pub struct PyOdds {
+    inner: Odds,
+}
+
+#[pymethods]
+impl PyOdds {
+    /// `hands` as masks (uint32) and how likely each is (float64), which need not add up to 1.
+    #[new]
+    fn new(py: Python<'_>, hands: PyBuffer<u32>, p: PyBuffer<f64>) -> PyResult<Self> {
+        Ok(Self {
+            inner: Odds::new(hands.to_vec(py)?, &p.to_vec(py)?).map_err(PyValueError::new_err)?,
+        })
+    }
+}
+
 /// A batch of independent games stepped together.
 ///
 /// Every buffer-writing method takes a **writable buffer** (anything supporting the buffer
@@ -611,8 +826,8 @@ impl PyVecEnv {
         base_seed: u64,
         track_history: bool,
     ) -> PyResult<Self> {
-        // History off by default here and on by default for a single `Game`: copying the
-        // action list dominates a clone, and no batched consumer wants it.
+        // History off by default here and on by default for a single `Game`: training asks for
+        // no moves.
         let cfg = RuleConfig {
             map_name: map_name.to_string(),
             n_players,
@@ -705,6 +920,24 @@ impl PyVecEnv {
         // SAFETY: as above.
         let slice = unsafe { writable_slice(&mut buf, want, "observation")? };
         py.detach(|| self.inner.observe_seat(player, slice));
+        Ok(())
+    }
+
+    /// Floats per environment in `observe_hidden`.
+    #[getter]
+    fn hidden_size(&self) -> usize {
+        self.inner.hidden_size()
+    }
+
+    /// Fill `out` (`n_envs * hidden_size` float32s) with what each acting seat cannot see: the
+    /// other seats' cards and tickets, as their own observations show them. For a value network
+    /// in training; nothing that chooses a move may read it.
+    fn observe_hidden(&mut self, py: Python<'_>, out: &Bound<'_, PyAny>) -> PyResult<()> {
+        let mut buf = PyBuffer::<f32>::get(out)?;
+        let want = self.inner.len() * self.inner.hidden_size();
+        // SAFETY: as above.
+        let slice = unsafe { writable_slice(&mut buf, want, "hidden")? };
+        py.detach(|| self.inner.observe_hidden(slice));
         Ok(())
     }
 
@@ -1574,6 +1807,7 @@ fn ttr_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(board_names, m)?)?;
     m.add_function(wrap_pyfunction!(board_summary, m)?)?;
     m.add_function(wrap_pyfunction!(board_data, m)?)?;
+    m.add_function(wrap_pyfunction!(score_hands, m)?)?;
     m.add_class::<PyHeuristic>()?;
     m.add_class::<PyExplanation>()?;
     m.add_class::<PyCandidate>()?;
@@ -1582,9 +1816,12 @@ fn ttr_rust(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_class::<PyArenaSeats>()?;
     m.add_class::<PyGame>()?;
     m.add_class::<PyState>()?;
+    m.add_class::<PyRecord>()?;
+    m.add_class::<PyOdds>()?;
     m.add_class::<PyVecEnv>()?;
     m.add_class::<PyRng>()?;
     m.add("IllegalAction", m.py().get_type::<IllegalAction>())?;
     m.add("CONTRACT_VERSION", ttr_core::CONTRACT_VERSION)?;
+    m.add("LISTED", hands::LISTED)?;
     Ok(())
 }

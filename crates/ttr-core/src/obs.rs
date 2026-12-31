@@ -802,6 +802,39 @@ pub fn encode_cached(state: &State, player: usize, out: &mut [f32], cache: &mut 
     encode_with(state, player, derived, out);
 }
 
+/// Where a seat's secrets lie in its own observation: its cards, its tickets and what they
+/// still cost (`own_hand`, `tickets` and `steiner`, which are neighbours in the table).
+pub fn private_range(map: &str) -> std::ops::Range<usize> {
+    let l = layout_for(map);
+    let tickets_end = l.tickets.offset
+        + spec_for(map)
+            .block("tickets")
+            .map_or(0, |b| b.count * b.stride);
+    assert!(
+        l.own_hand.offset + l.own_hand.stride == l.tickets.offset
+            && tickets_end == l.steiner.offset,
+        "the private blocks are no longer side by side"
+    );
+    l.own_hand.offset..l.steiner.offset + l.steiner.stride
+}
+
+/// Write only `player`'s [`private_range`] into `out`, a whole observation's buffer; the rest
+/// of it is left as it was.
+pub fn encode_private_cached(
+    state: &State,
+    player: usize,
+    out: &mut [f32],
+    cache: &mut EncoderCache,
+) {
+    let layout = layout_for(state.board.name);
+    assert_eq!(out.len(), layout.size, "a whole observation's buffer");
+    out[private_range(state.board.name)].fill(0.0);
+    let view = View::build(state, player, cache.lookup(state, player));
+    own_hand(&view, state, layout, out);
+    tickets(&view, state, layout, out);
+    steiner(&view, state, layout, out);
+}
+
 fn encode_with(state: &State, player: usize, derived: &Derived, out: &mut [f32]) {
     let layout = layout_for(state.board.name);
     assert_eq!(

@@ -7,7 +7,7 @@ contract -- a changed feature, a reshaped observation, another board -- is a har
 because the alternative is a checkpoint that silently plays garbage and corrupts every
 rating it touches. An observation that only *gained* features at its end is not different:
 the network goes on reading the ones it learned (`encode.leading`). It can play and be
-played against, but not trained further, since a trainer builds the full-size network.
+played against and trained further, always on the inputs it started with.
 
 Writes go to a temporary file and are renamed into place, so a run killed mid-save leaves
 the previous file intact.

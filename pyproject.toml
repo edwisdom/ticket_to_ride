@@ -127,6 +127,7 @@ ignore = [
 # the same reason on RL entry points.
 "ticket_to_ride/cli/**" = ["PLR0917"]
 "tools/**" = ["T201"]
+"tools/fit_tickets.py" = ["TID253"]
 # rl/ is the one place torch may be imported eagerly, and the one place annotations are
 # relaxed -- torch's own typing is incomplete enough that strict annotation coverage
 # there is pure friction.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
@@ -107,7 +108,7 @@ def test_an_older_checkpoint_plays_on_the_features_it_learned(older_checkpoint: 
         state.step(action)
 
 
-def test_an_older_checkpoint_is_an_opponent_but_not_a_starting_point(
+def test_an_older_checkpoint_is_an_opponent_and_a_starting_point(
     tmp_path: Path, older_checkpoint: Path
 ) -> None:
     cfg = TrainConfig(
@@ -122,8 +123,16 @@ def test_an_older_checkpoint_is_an_opponent_but_not_a_starting_point(
     )
     path = train(replace(cfg, opponents=f"frozen:{older_checkpoint}"), root=tmp_path)
     assert any("games/vs_target/score" in row for row in read_metrics(path, "games"))
-    with pytest.raises(ValueError, match="architecture"):
-        train(replace(cfg, init=str(older_checkpoint)), root=tmp_path)
+
+    # Trained on, and resumed, it goes on reading the features it learned from.
+    older = checkpoint.load(older_checkpoint)
+    path = train(replace(cfg, init=str(older_checkpoint)), root=tmp_path)
+    train(replace(cfg, init=str(older_checkpoint), steps=1500), resume=str(path))
+    latest = checkpoint.load(path / "checkpoints" / "latest.pt")
+    assert latest["step"] >= 1500
+    assert (latest["arch"], latest["contract"]) == (older["arch"], older["contract"])
+    assert json.loads((path / "manifest.json").read_text())["contract"] == older["contract"]
+    assert any(not torch.equal(v, older["model"][k]) for k, v in latest["model"].items())
 
 
 def test_an_unknown_format_is_refused(tiny_checkpoint: Path, tmp_path: Path) -> None:

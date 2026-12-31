@@ -47,7 +47,7 @@ place -- ran observe + mask + step at **~980,000 env-steps/s** over 1024 USA 2P 
 Phase 3.2 ended (`ttr bench --suite vecenv`). The observation has grown since: side by side,
 version 3 runs about a sixth slower than version 2.
 
-On an M2 Max. 386 Rust tests (and 7 `#[ignore]`d sweeps) and 236 Python tests; ttr-core line
+On an M2 Max. 405 Rust tests (and 7 `#[ignore]`d sweeps) and 290 Python tests; ttr-core line
 coverage 96%.
 
 Seven scripted agents, H0–H6, rated over 21,000 paired games in a few seconds. **H3 is the
@@ -176,7 +176,7 @@ Each run gets its own directory under `runs/`: the manifest (git sha and dirty f
 encoder contract, device), the config, `metrics.jsonl` -- the record; TensorBoard renders
 it -- and self-describing checkpoints that refuse to load under a different encoder
 contract. One exception: when the observation has only gained features at its end, an older
-checkpoint still plays, on the features it learned; it cannot be trained further.
+checkpoint still plays and can be trained further, on the features it started with.
 Opponents are scripted tiers chosen where the learner scores about half, a league of its own
 past checkpoints with the tiers kept as anchors, or one frozen checkpoint.
 `ttr league` alternates: the main agent trains against a growing population, then an exploiter
@@ -185,8 +185,9 @@ few million steps the agent plays H3, H5 and H6 on fixed seed blocks, both seati
 reads a rating on the scale above. `ppo:<checkpoint>` plays greedily on the CPU anywhere a
 heuristic does: in the arena, on the leaderboard, and across the table in `ttr serve`.
 `look:<checkpoint>` is the same network looking ahead (`rl/lookahead.py`, two players only):
-once either side has 30 trains or fewer it plays its moves out to the end of the game before
-it picks one, which takes it up to a second.
+once either side has 30 trains or fewer it guesses the other side's tickets from how it has
+played (`rl/guess.py`), and plays its own moves out to the end of the game before it picks one.
+That takes it 0.2 s as a rule and up to 0.7 s.
 
 ### On Modal
 
@@ -219,7 +220,8 @@ ticket_to_ride/
   ui/web/     the game server (`ttr serve`): protocol, views, games, play store, ratings
 web/          the browser client: Svelte + TypeScript, built by Vite into ui/web/static/
 tools/        gen_board.py: RULES.md -> the engine's board data; gen_protocol.py: the web
-              schema; gen_layout.py: the board's layout and basemap for the client
+              schema; gen_layout.py: the board's layout and basemap for the client;
+              fit_tickets.py: plays games and fits what track tells of tickets (data/tickets.pt)
 crates/
   ttr-core/   the engine, the observation encoder, H0-H6 -- pure Rust, standalone `cargo test`
   ttr-py/     thin PyO3 shim (`ttr_rust`); contains no game logic

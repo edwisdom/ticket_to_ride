@@ -8,9 +8,8 @@
 //! **Deviation from PLAN.md §5.1, small and deliberate:** the plan says `State: Copy`.
 //! `State` here is `Clone`, not `Copy`, because it carries a `Vec<u16>` action history
 //! (game records). Everything `Copy` was meant to buy is still true: the POD
-//! arrays clone as a memcpy, [`State::clone_into`] reuses the destination's allocation so
-//! a search arena never allocates, and search runs with `track_history` off, where the
-//! vector is empty and costs nothing.
+//! arrays clone as a memcpy, and [`State::clone_into`] reuses the destination's allocation
+//! so a search arena never allocates.
 
 use crate::actions::{ActionSpace, BLIND_SLOT, N_KEEP_ACTIONS};
 use crate::board::{
@@ -176,6 +175,19 @@ impl State {
     // -----------------------------------------------------------------
 
     fn new(game: &Game, seed: u64) -> Self {
+        let mut deck = game.board.deck_composition.clone();
+        stream(seed, &[Part::Str("env"), Part::Str("deck")]).shuffle(&mut deck);
+        let mut tickets: Vec<u8> = (0..game.board.n_tickets as u8).collect();
+        stream(seed, &[Part::Str("env"), Part::Str("tickets")]).shuffle(&mut tickets);
+        let reshuffles = stream(seed, &[Part::Str("env"), Part::Str("reshuffle")]);
+        Self {
+            seed,
+            ..Self::deal(game, &deck, &tickets, reshuffles)
+        }
+    }
+
+    /// The start of the game these two shuffled decks give, the next cards of both first.
+    pub(crate) fn deal(game: &Game, deck: &[u8], tickets: &[u8], reshuffles: Pcg32) -> Self {
         let board = game.board;
         let n = game.rules.n_players as usize;
 
@@ -192,7 +204,7 @@ impl State {
             board,
             space: game.space,
             rules: game.rules,
-            seed,
+            seed: 0,
             seg_owner: [FREE; MAX_SEGMENTS],
             hand: [0; MAX_PLAYERS * MAX_CARD_TYPES],
             trains,
@@ -220,30 +232,24 @@ impl State {
             pass_streak: 0,
             turn: 0,
             board_version: 0,
-            rng: Pcg32::new(0, 1),
+            rng: reshuffles,
             history: Vec::new(),
         };
-        state.setup(seed);
+        state.setup(deck, tickets);
         state
     }
 
-    fn setup(&mut self, seed: u64) {
+    fn setup(&mut self, deck: &[u8], tickets: &[u8]) {
         let board = self.board;
         let n = self.rules.n_players as usize;
 
-        let mut deck = board.deck_composition.clone();
-        stream(seed, &[Part::Str("env"), Part::Str("deck")]).shuffle(&mut deck);
-        self.deck[..deck.len()].copy_from_slice(&deck);
+        self.deck[..deck.len()].copy_from_slice(deck);
         self.deck_len = deck.len() as u16;
         self.deck_pos = 0;
 
-        let mut tickets: Vec<u8> = (0..board.n_tickets as u8).collect();
-        stream(seed, &[Part::Str("env"), Part::Str("tickets")]).shuffle(&mut tickets);
-        self.tdeck[..tickets.len()].copy_from_slice(&tickets);
+        self.tdeck[..tickets.len()].copy_from_slice(tickets);
         self.tdeck_head = 0;
-        self.tdeck_len = board.n_tickets as u8;
-
-        self.rng = stream(seed, &[Part::Str("env"), Part::Str("reshuffle")]);
+        self.tdeck_len = tickets.len() as u8;
 
         // Hands first, in per-seat blocks, *then* the display. Flipping first would deal
         // every seat different cards.

@@ -114,6 +114,8 @@ def test_module_constants_agree(rust: ModuleType) -> None:
         "Explanation",
         "Candidate",
         "DecodedAction",
+        "Record",
+        "Odds",
     ],
 )
 def test_class_members_agree(class_name: str, rust: ModuleType) -> None:
