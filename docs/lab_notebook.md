@@ -40,6 +40,7 @@ Ride (US map) over enough games to be sure.
 | Dec 30 | First games between a person and a learned agent | One win each. The loss exposed a blind spot, and look-ahead that sees it beats the plain agent two games in three |
 | Dec 30 | A friend of Edwin's plays it too | They lose two of three, the first by a slip on the last turn |
 | Dec 30 | Look-ahead becomes an agent people can play, and the web client gets a bigger map | 66% against the plain agent over 340 games. Its win rates turn out far too rosy |
+| Dec 31 | Research into guessing hidden information | Superhuman Stratego was built the way we are going. A rival Ticket to Ride program turns up |
 
 ## Decisions, and why
 
@@ -114,6 +115,16 @@ beat the plain agent two games in three without any training, so it went first. 
 a move, and it has to imagine the other side's tickets at random, because nothing in it can guess
 them. *How it turned out:* built properly, it repeats the trial (66% over 340 games) and still shows
 no gain against H6. Against people we don't know yet.
+
+**Guess the tickets before anything else** (Dec 31). Look-ahead won 58% with random tickets and 85% with
+the real ones, the widest gap we have measured. Stratego's authors saw the same: search added 123 Elo with
+a learned guess and 53 with one that ignored how the opponent plays. *What we chose:* weigh every possible
+hand, since two tickets make only about 400, and compare a rule, Bayes' rule and a small network. *Cost:* a
+guess describes the player it was learned from, and people aren't our network. *How it turned out:* the
+test ran overnight; see WORKLOG.
+
+**Continue the night's agent instead of starting again** (Dec 31). A new run of the same length would
+mostly buy back what we have. *Cost:* we still can't say how much of the first night was luck.
 
 ## What we observed
 
@@ -394,7 +405,8 @@ October's curve: 356 at the start, 1518 at 10M decisions, 1654 at 20M, 1739 at 3
 `.claude/worktrees/rtk-removal-f18a26/runs/play.db`. There is one copy of both, in
 `.claude/worktrees/eager-driscoll-1a583f/runs/backup-october`. Everything from December 29 and 30 is
 in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`, `2026-12-30-first-games`,
-`2026-12-30-look-ahead`, `2026-12-31-before-and-after`, `20261230-001513-offer-visible-nogit` and
+`2026-12-30-look-ahead`, `2026-12-31-before-and-after`, `2026-12-31-ticket-guessing`,
+`20261230-001513-offer-visible-nogit` and
 `20261230-013142-selfplay-night-nogit`, whose `checks/` holds the night's final agent (also at
 `champions/self-play-night.pt`, the name it has in the game). Games people play against it go in
 `play.db` there. Cleaning up that worktree would delete them all. The 123–4 win over the old H3
@@ -404,13 +416,21 @@ isn't in any of these databases, only in the worklog.
 
 | Work | Why it matters to us | Checked? |
 |---|---|---|
-| [Superhuman Stratego](https://arxiv.org/abs/2511.07312) (2025) | Self-play from scratch plus search. 15 wins, 4 draws and 1 loss against the most decorated player. 16 H100 GPUs for a week. | Main text |
+| [Superhuman Stratego](https://arxiv.org/abs/2511.07312) (2025) | Self-play from scratch, then a learned guess at the hidden pieces, then search with it. 15 wins, 4 draws and 1 loss against the most decorated player. 16 H100 GPUs for a week. | Main text |
+| [DeepTTR](https://github.com/ivan-gorbadei/DeepTTR) (November 2026) | The closest rival: the full US map for 2 to 5 players, with open code and weights. Its network learns to guess tickets, but its look-ahead still deals them at random. Its rating rose from 990 to 1226 while it also learned from look-ahead, among other changes. | Its documents, and the code that deals tickets |
+| [Guessing cards in Skat](https://arxiv.org/abs/1905.10911) (2019) | The cleanest comparison of guesses inside one search. Points a game over no guess, in suit games: simple tables 4.7, a network 8.0, Bayes' rule 10.4. In the other two game types the last two tie. | Main text |
+| [PerfectDou](https://arxiv.org/abs/2203.16406) (2022) | Letting only the value network see everyone's cards in training took plain PPO from 34.6% to 54.0% against a strong DouDizhu bot. | Tables |
+| [SPARTA](https://arxiv.org/abs/1912.02318) (2019) | Look-ahead over a fixed policy, in Hanabi. When both players searched and the guess allowed for no surprises, the score fell from 23 to 14. | Parts |
+| [Huchler's thesis](https://project.dke.maastrichtuniversity.nl/games/files/msc/Huchler_thesis.pdf) (2015) | Tree search for Ticket to Ride. Its one attempt at guessing tickets filled the unknown ones with the cheapest, and didn't help. | Tables |
 | [Superhuman Generals.io](https://arxiv.org/abs/2606.23348) (2026) | Self-play from scratch, no search, no league. Beat the two strongest humans 189–67 and 32–18. | Main text |
 | [Policy gradients in hidden-information games](https://arxiv.org/abs/2502.08938) (ICLR 2026) | Plain methods like PPO match or beat specialised ones, on five small games. | Main text |
 | [AIVAT](https://arxiv.org/abs/1612.06915) (2016) | A way to need far fewer games when testing against people. | Search summary only |
 | [Yang et al.](https://doaj.org/article/1e3bf9b267ca45548ba722a2f549166c) (2023) | PPO on a reduced Ticket to Ride. Judged weak evidence in July. | In July; not reread |
 
-We have found no published claim of a superhuman Ticket to Ride bot, after one search.
+DeepTTR calls itself superhuman. Its evidence is that its author loses to it almost every time. We found no
+recorded games against rated people, for it or for any other Ticket to Ride program. Every claim above from
+December 31 was checked at its source by a second reader; the details are in the folder
+`2026-12-31-ticket-guessing`.
 
 ## Open questions
 

@@ -1,6 +1,6 @@
 # What to try next, and why
 
-*Updated 2026-12-30, late, once look-ahead was built. Still a proposal to argue with. Once we agree,
+*Updated 2026-12-31, while steps 2 and 3 were running overnight. Still a proposal to argue with. Once we agree,
 PLAN.md §14.3 changes to match. The history and evidence are in [lab_notebook.md](lab_notebook.md).*
 
 ## The short version
@@ -17,7 +17,8 @@ So search moves from last to first:
 
 1. **Play the look-ahead agent.** It's built, and your games are the real test.
 2. **Teach it to guess your tickets.** Today it imagines random ones, and that misleads it badly.
-3. **Train again, twice as long, with a new seed.** One long night, whenever the laptop is free.
+3. **Train on from the night's agent.** Started on December 31, after the guessing test.
+4. **Play DeepTTR.** It's a rival program we didn't know about, and the best outside test there is.
 
 ## Where we stand
 
@@ -146,26 +147,43 @@ other move can look better, even when one is.
 In my trial, the version told the real tickets won 85% of its games against the plain agent. The same
 version without them won 58%. That's cheating, but it shows how much a good guess could be worth.
 
-**Start simply:** deal tickets that fit the track it can see, before training anything. The table
-above takes a minute to repeat, so we'd know quickly whether it helps. If it does, teach the network
-to guess. Self-play gives us millions of finished games with the answers in them to learn from.
+**This is how superhuman Stratego was built:** train by self-play, learn to guess what is hidden, then
+look ahead on those guesses. Two tickets make only about 400 possible hands, so we can weigh every one
+of them. There are three ways to do it, and the overnight session compares them:
+
+| Way to guess | A hand is likely if | Catch |
+|---|---|---|
+| A rule | your track wastes few trains on the way to it | People detour |
+| Bayes' rule | our own network, holding it, would have made your moves | You aren't our network |
+| A small network | hands like it went with tracks like yours in self-play | It knows only the players it saw |
+
+In Skat, where all three kinds were compared, any decent guess brought most of the gain. A taste of the
+first: on turn 53 of your first game it puts your real pair 16th of 378.
 
 **The catch:** nobody guesses perfectly, so the real gain will be smaller than the trial's.
 
-### 3. Train again, twice as long, with a new seed
+### 3. Train on from the night's agent
 
-Same recipe, about twelve hours, with the fade stretched to match.
+I first proposed a new run with a new seed. A run of the same length would mostly buy back what we have,
+so the overnight session continues from the night's agent, with three changes:
 
-- **It checks the result.** A second run with a different seed tells us whether the first was luck.
-- **It shows where the ceiling is.** If twice the training wins clearly, more computing power is the
-  next thing to buy.
+- **The part that judges positions sees everything,** your tickets and cards included, in training only.
+  In DouDizhu that made plain PPO far stronger.
+- **The bonus for varied play goes back up, then fades again,** so it tries moves it had given up on,
+  such as blocks.
+- **The version that plays is an average of recent ones,** which steadies it.
 
-**The catch:** it changes two things at once. If it comes out weaker, I won't know whether that's
-the seed or the longer fade. The slow fade also has to go into the main code first. It is ten lines
-and lives in a script today.
+**The catch:** it still won't tell us how much of the first night was luck.
 
 After that, the network could learn from look-ahead's choices instead of only from its own. That is
-how it might learn to block.
+how it might learn to block. DeepTTR improved a lot while doing this, though other things changed too.
+
+### 4. Play DeepTTR
+
+It plays the full US map, its code and weights are public, and it calls itself superhuman. Beating it
+would be the first evidence that ours is the best Ticket to Ride program. It wouldn't replace games
+against strong people. It needs a download of about 116 MB from a little-known project, so I'd read its
+code before running any of it.
 
 ## What I'd leave for later
 
@@ -191,7 +209,7 @@ how it might learn to block.
 ## Questions for you
 
 1. Would you play about ten games against the look-ahead version, at your own pace?
-2. Can training have the laptop for twelve hours one night? If not, when would you pay for a GPU?
+2. May I download DeepTTR and play our agents against it?
 3. Are you happy to drop "draws extra tickets" from the finish line?
 4. Who should it have to beat? You, a top-ranked online player, several of them?
 
