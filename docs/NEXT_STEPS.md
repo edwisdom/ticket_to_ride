@@ -11,8 +11,11 @@ made its network stronger. Together they beat yesterday's look-ahead agent 74% o
 
 Then we played DeepTTR, a rival program from November. Its network beats ours 61.5% of the time. Our full
 agent, looking ahead, beats that same network 59% of the time. Most of that gain comes from guessing its tickets:
-without the guess it wins 43%. It isn't a fair match yet, because DeepTTR can look ahead too, and here it
-didn't.
+without the guess it wins 43%.
+
+DeepTTR can look ahead too. When it does, on its smaller network, ours still won 59 of 100 games. That's probably a real
+lead, but luck could explain it. Against its large network I'd expect about an even match, so what tonight's training
+adds could decide who is ahead.
 
 The gap between the networks is tickets. DeepTTR takes bigger ones and finishes them, much as you do. Ours
 nearly always holds two cheap ones. It has only ever played against itself, so it never practised anything
@@ -21,7 +24,8 @@ else.
 1. **Make it practise bigger hands.** In part of tonight's training games it would be dealt its tickets at
    random.
 2. **Play the new agent.** Your games are still the test that counts.
-3. **Play DeepTTR with both sides looking ahead.** That's the match that tells us which program is better.
+3. **Play DeepTTR at its best,** its large network looking ahead. That's the match that tells us which program is
+   better.
 4. **Teach the network what look-ahead finds.** Then it plays those moves by itself, at once and all game long.
 5. **If all that isn't enough, build the map into the network.** That needs a rented GPU.
 
@@ -31,6 +35,7 @@ else.
 |---|---|---|---|
 | H6, our best scripted bot | 86% | 88% | 94% |
 | DeepTTR, not looking ahead | 29.5% | 38.5% | 59.2% |
+| DeepTTR's smaller network, looking ahead | not played | not played | 59% |
 
 The new agent is the second night's network, looking ahead and guessing tickets.
 
@@ -96,14 +101,16 @@ held 15 times the chance that a blind guess would. It also blocks more than befo
 Play slowly, and expect it to go for your gaps. If you win eight games of ten, it isn't there yet. If you
 win two or fewer, it's probably better than you.
 
-### 3. Play DeepTTR with both sides looking ahead
+### 3. Play DeepTTR at its best
 
-A look takes DeepTTR's large network about 10 seconds on this laptop, so 100 games would need about 14
-hours. That would still leave the answer uncertain by 10 points either way. Its small network is only a
-little weaker and about five times faster, so I'd start there.
+We've had the smaller version of this match, against DeepTTR's small network. On the same 50 deals ours won 49% with
+nobody looking ahead, 75% when only ours did, and 59% when both did. So look-ahead helps DeepTTR a lot too.
 
-I don't know how much look-ahead adds for DeepTTR. Its author doesn't say. In the one game I timed, it
-changed a single move of 52.
+Its large network is stronger. Going by how each of its networks does against ours, I'd expect about an even match.
+
+A look takes that network about 10 seconds on this laptop, so 100 games would need about 14 hours. A close match
+needs far more: showing that a 55% win rate is better than even takes about 600 games. So I'd wait for the next
+agent, then price a rented GPU and ask you.
 
 ### 4. Teach the network what look-ahead finds
 

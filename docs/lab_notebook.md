@@ -19,7 +19,7 @@ Ride (US map) over enough games to be sure.
 | | Today, 2026-12-31 |
 |---|---|
 | **We can say** | A correct, fast engine for the full game. An agent trained from scratch, in two nights on one laptop, that beats every scripted bot and every earlier agent of ours, and works out its opponent's tickets from the track. Two clear cases of our own yardsticks misleading us. |
-| **We can't say yet** | That it's the best program: DeepTTR's network beats ours, and the two haven't met with both looking ahead. Anything about strong human players: Edwin is the only person who has played our bots, and has played a learned one twice, winning once. That a second night would turn out the same. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
+| **We can't say yet** | That it's the best program: DeepTTR's network beats ours. With both looking ahead, ours won 59 of 100 games against its small network, too few to be sure, and it hasn't met the large one that way. Anything about strong human players: Edwin is the only person who has played our bots, and has played a learned one twice, winning once. That a second night would turn out the same. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
 
 ## Timeline
 
@@ -43,7 +43,7 @@ Ride (US map) over enough games to be sure.
 | Dec 31 | Research into guessing hidden information | Superhuman Stratego was built the way we are going. A rival Ticket to Ride program turns up |
 | Dec 31 | The agent guesses its opponent's tickets | 71.5% against itself without the guess. Against DeepTTR's network it turns 43% into 59% |
 | Dec 31 | A second night of self-play | Beats the first night's network 64% of the time, over 20,000 games |
-| Dec 31 | First games against another program | DeepTTR's network beats our newest one in 61.5% of games. Our full agent, looking ahead, beats that network in 59.2% |
+| Dec 31 | First games against another program | DeepTTR's network beats our newest one in 61.5% of games. Our full agent, looking ahead, beats that network in 59.2%. When DeepTTR looks ahead too, on its small network, ours wins 59 of 100 |
 
 ## Decisions, and why
 
@@ -392,8 +392,8 @@ rested on them: it comes from whole games with nothing revealed.
 
 ## The rival that plays its tickets (found Dec 31)
 
-*Our first test against somebody else's work. Our networks lost. Our full agent won, but DeepTTR wasn't looking
-ahead.*
+*Our first test against somebody else's work. Our networks lost. Our full agent won, and it probably still leads when
+DeepTTR looks ahead too. It hasn't met DeepTTR at its best.*
 
 **What happened.** DeepTTR appeared on GitHub in November. We played our networks against its large one, 1,000
 games each, nobody looking ahead:
@@ -446,9 +446,23 @@ leaves its network's move 0.7 times a game instead of 2.2, and blocks hardly mor
 *How much a better guess could add.* Told DeepTTR's real tickets, the same agent wins 65.6% of the same 500 games.
 That is 6.4 ± 4.6 points more than with the guess, which already brings about 70% of what knowing them would.
 
-*It isn't a fair match yet.* DeepTTR can look ahead too, and here it didn't. A look takes its large network about 10
-seconds on this laptop, so 100 games would need about 14 hours. Its author doesn't say what look-ahead adds. In
-the one game we timed, it changed a single move of 52.
+**With both looking ahead, we probably lead its small network.** DeepTTR can look ahead too, and in the matches
+above it didn't. A look takes its large network about 10 seconds on this laptop, or 14 hours for 100 games, so we began
+with the small one:
+
+| 100 games against DeepTTR's small network, the same 50 deals | We win |
+|---|---|
+| Nobody looks ahead | 49% ± 10% |
+| Only ours looks ahead | 75% ± 9% |
+| Both look ahead | 59% ± 10% |
+
+Its look-ahead takes 16.0 ± 9.5 points back from us. It changes only 1.5 moves a game, and most of what it brings is
+DeepTTR's own: 3 more points from tickets, and the longest-path bonus in 40% of games instead of 25%. It deals our
+tickets at random. It isn't short of time either, with 28 times as long per move as ours.
+
+*What to expect from its large network.* That one is stronger by 44 to 91 Elo, going by its own ratings and by how our
+network and our full agent do against each. That would put our agent at 46% to 53% against DeepTTR at its best: about
+even. It's an estimate, not a match.
 
 **What we think it means.** Our network has only ever met itself, and both sides nearly always held two cheap
 tickets. It never practised bigger hands, and without practice the cheap ones really are its best choice.
@@ -563,7 +577,8 @@ read once. The details are in the folder `2026-12-31-ticket-guessing`.
 - Does looking ahead from the first move help, or only from about 30 trains on?
 - Would the network play better if it also had to guess the other side's tickets at every position?
 - How much of what look-ahead finds can the network learn to play by itself?
-- Which is stronger when both look ahead, DeepTTR or ours?
+- Does ours beat DeepTTR's large network when both look ahead? We expect about even. Showing that a 55% win rate is
+  better than even takes about 600 games.
 - How strong is DeepTTR against people? Nobody has published games that say.
 - What limits it now: the training time, the schedule, the size of the network?
 - How strong are the best two-player US-map players, and how would we get games with them?
