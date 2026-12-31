@@ -184,8 +184,9 @@ of the window, its city names can be read, and the cities of the player's own ti
   clear of other names and of the dots.
 - **A lit city differs in shape as well as colour:** a star around its dot, and a gilded, framed
   name. Pointing at a ticket, by mouse, keyboard or tap, dims the map and enlarges its two cities,
-  and a click holds that. Finished tickets stay lit, smaller and paler. Only the player's own are
-  lit (`web/src/game/lights.ts`), even at the end of a game, when the bot's are laid open.
+  and a click holds that. While tickets are on offer nothing dims the map. Finished tickets stay
+  lit, smaller and paler. Only the player's own are lit (`web/src/game/lights.ts`), even at the end
+  of a game, when the bot's are laid open.
 
 Checked by playing in Chrome at each size with real clicks, and once by touch emulation: the
 opening, draws, claims and a later ticket draw, with every click compared to the move the server
@@ -193,8 +194,9 @@ got. WebKit, Safari's engine, draws the same. Watching and reviewing keep their 
 of their map.
 
 A nearly square window gains only the larger names. At 1024 × 768 the map is still 630 × 427: beside
-it the panels take the width, and under it they would take the height. On a phone (390 × 844) the
-map did not show at all; now it does, with names of 6 px. Not tried on a real phone or tablet.
+it the panels take the width, and under it they would take the height. On a phone the map did not
+show at all. It is now 366 px wide upright (390 × 844) and 273 on its side (667 × 375), with names
+of 5 to 6 px. Not tried on a real phone or tablet.
 
 ---
 
