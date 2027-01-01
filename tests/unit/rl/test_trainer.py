@@ -8,13 +8,17 @@ from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import pytest
+import ttr_rust
 
 pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 from ticket_to_ride.rl import checkpoint, nets  # noqa: E402 -- after the torch skip
-from ticket_to_ride.rl.ppo import Learner, TrainConfig, Trainer, train  # noqa: E402
+from ticket_to_ride.rl.agent import LearnedAgent  # noqa: E402
+from ticket_to_ride.rl.encode import OPENING_HANDS, hidden_tickets  # noqa: E402
+from ticket_to_ride.rl.ppo import Learner, Rollout, TrainConfig, Trainer, train  # noqa: E402
 from ticket_to_ride.tracking import Run, read_metrics  # noqa: E402
 
 
@@ -279,3 +283,192 @@ def test_forced_ticket_draws_explore_and_leave_the_keep_to_the_learner(tmp_path:
     assert all(row["policy/mask_violations"] == 0 for row in updates)
     # The keeps after forced draws are the learner's decisions.
     assert any(row.get("phase/keep", 0) > 0 for row in updates)
+
+
+# -- hands it would not pick ---------------------------------------------------------------
+
+GAME = ttr_rust.Game("mini", 2)
+#: The action that keeps each set of offered tickets, by its mask.
+KEEPS = {
+    mask: action
+    for action in range(GAME.num_distinct_actions)
+    if (mask := GAME.decode_action(action).mask) is not None
+}
+
+
+def self_play(root: Path, **overrides: object) -> Trainer:
+    cfg = tiny(eval_every=0, opponents="league", league_self=1.0, **overrides)
+    return Trainer(cfg, Run.create("tiny", asdict(cfg), {}, root=root))
+
+
+def test_picked_opening_hands_are_played_but_not_trained_on_as_choices(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    t = self_play(tmp_path, n_envs=128, horizon=96, random_opening_keeps=1.0)
+    collector, played = t.collector, []
+    advance = collector._advance
+
+    def spy(rollout: Rollout, step: int, cur: Any, learner: Any, chosen: np.ndarray) -> None:
+        played.append(chosen.copy())
+        advance(rollout, step, cur, learner, chosen)
+
+    monkeypatch.setattr(collector, "_advance", spy)
+    collector.collect(t.net, t.rollout)
+    opening = t.rollout.obs[..., collector.at_opening].numpy() == 1
+    assert not t.rollout.valid[opening].any(), "a pick is not the learner's choice"
+    assert t.rollout.valid[~opening].all(), "how it plays the hand is"
+    assert collector.picks == opening.sum() > 256, "new games too"
+    assert collector.mask_violations == 0
+
+    # Every legal choice is as likely as any other, all three tickets among them.
+    kept = np.stack(played)[opening]
+    share = np.array([(kept == KEEPS[mask]).mean() for mask in (0b011, 0b101, 0b110, 0b111)])
+    assert share.sum() == 1.0
+    assert abs(share - 0.25).max() < 4 * (0.25 * 0.75 / len(kept)) ** 0.5
+
+    games = collector.games.metrics()
+    two, three = (games[f"games/picked_{n}/count"] for n in ("two", "three"))
+    assert two + three == games["games/count"]
+    assert games["games/picked_two/tickets_kept"] >= 2
+    assert games["games/picked_three/tickets_kept"] >= 3
+
+
+def test_opening_hands_are_picked_seat_by_seat(tmp_path: Path) -> None:
+    """A big hand has to meet ordinary ones too, so one seat's pick says nothing of the other's."""
+    n = 2048
+    t = self_play(tmp_path, n_envs=n, horizon=2, random_opening_keeps=0.25)
+    t.collector.collect(t.net, t.rollout)
+    first, second = ~t.rollout.valid  # A game opens with each seat's choice.
+    for picked, p in ((first, 1 / 4), (second, 1 / 4), (first & second, 1 / 16)):
+        assert abs(picked.mean() - p) < 4 * (p * (1 - p) / n) ** 0.5
+    sizes = [[len(t.env.state(e).tickets_of(seat)) for seat in (0, 1)] for e in range(n)]
+    picked = t.collector.picked
+    assert (picked[picked > 0] == np.array(sizes)[picked > 0]).all()
+
+
+def test_the_log_says_which_opening_hands_the_policy_would_keep(tmp_path: Path) -> None:
+    t = self_play(tmp_path, n_envs=64, random_opening_keeps=0.5)
+    points = [p for *_, p in ttr_rust.board_data("mini")["tickets"]]
+    probs = torch.rand(1, GAME.num_distinct_actions)
+    for seed in range(40):
+        state = GAME.new_initial_state(seed)
+        worth = {
+            m: sum(points[x] for i, x in enumerate(state.offer()) if m >> i & 1) for m in KEEPS
+        }
+        pairs = sorted((0b011, 0b101, 0b110), key=worth.__getitem__)
+        if len({worth[m] for m in pairs}) == 3:  # Of two worth the same, either may come first.
+            got = t.learner._opening_hands(torch.tensor(state.observation(0))[None], probs)
+            assert got.tolist() == [[float(probs[0, KEEPS[m]]) for m in (*pairs, 0b111)]]
+
+    t.collector.collect(t.net, t.rollout)
+    stats = t.learner.update(t.rollout, 0, t.rng)
+    assert sum(stats[f"policy/opening_p_{hand}"] for hand in OPENING_HANDS) == pytest.approx(1.0)
+
+
+def test_a_larger_bonus_for_variety_acts_only_where_tickets_are_chosen(tmp_path: Path) -> None:
+    """The same rollout, once with the bonus tenfold where tickets are chosen: every gradient of
+    the other choices' outputs stays what it was."""
+    grads = []
+    for scale in (1.0, 10.0):
+        t = self_play(tmp_path, n_envs=64, entropy=0.1, epochs=1, minibatches=1, lr=0.0)
+        t.cfg = t.learner.cfg = replace(t.cfg, ticket_entropy=scale, max_grad_norm=0.0)
+        torch.manual_seed(0)
+        t.collector.collect(t.net, t.rollout)
+        t.learner.update(t.rollout, 0, np.random.default_rng(0))
+        assert t.net.logits.weight.grad is not None
+        grads.append(t.net.logits.weight.grad.clone())
+    keeps = list(KEEPS.values())
+    others = [a for a in range(GAME.num_distinct_actions) if a not in keeps]
+    torch.testing.assert_close(grads[0][others], grads[1][others])
+    assert (grads[0][keeps] - grads[1][keeps]).abs().max() > 1e-4
+
+
+# -- the guess at the other side's tickets ---------------------------------------------------
+
+
+@pytest.mark.parametrize("map_name", ["mini", "usa"])
+def test_the_guess_is_taught_the_tickets_really_held(map_name: str) -> None:
+    env = ttr_rust.VecEnv(map_name, 2, 32, 5)
+    hidden = np.zeros((32, env.hidden_size), np.float32)
+    mask = np.zeros((32, env.n_actions), np.uint8)
+    rng = np.random.default_rng(0)
+    seen = set()
+    for _ in range(150):
+        env.observe_hidden(hidden)
+        for e, held in enumerate(hidden[:, hidden_tickets(map_name)]):
+            state = env.state(e)
+            other = state.tickets_of(1 - state.current_player())
+            assert np.flatnonzero(held).tolist() == sorted(other)
+            seen.add(len(other))
+        env.legal_masks(mask)
+        env.step((rng.random(mask.shape) * mask).argmax(1).tolist())
+        env.auto_reset()
+    assert {0, 2, 3} < seen, "before its choice, after it, and with more drawn"
+
+
+def test_a_trained_network_learns_to_guess_and_plays_on_as_it_did(
+    tmp_path: Path, tiny_checkpoint: Path
+) -> None:
+    """A run can add the guess to a network that never had it. At first nothing else about it
+    changes, and what comes of it still loads, plays and trains on without the guess."""
+    cfg = tiny(steps=2048, init=tiny_checkpoint, guess_coef=0.25, lr=0.003, eval_every=0)
+    run = Run.create("tiny", asdict(cfg), {}, root=tmp_path)
+    started = Trainer(cfg, run)
+    old = checkpoint.load(tiny_checkpoint)
+    obs, mask = torch.rand(5, started.env.obs_size), torch.ones(5, started.env.n_actions).bool()
+    for mine, before in zip(started.net(obs, mask), checkpoint.model(old)(obs, mask), strict=True):
+        assert torch.equal(mine, before)
+    started.train()
+    run.close()
+    losses = [row["train/guess_loss"] for row in read_metrics(run.path, "update")]
+    assert losses[0] == pytest.approx(np.log(2), abs=0.1), "it starts knowing nothing"
+    assert losses[-1] < 0.75 * losses[0], "at least how few of the tickets a side holds"
+
+    latest = checkpoint.load(run.path / "checkpoints" / "latest.pt")
+    assert latest["arch"] == nets.arch(**old["arch"]["kwargs"], tickets=14)
+    plain = {k: v for k, v in latest["model"].items() if not k.startswith("tickets.")}
+    assert plain.keys() == old["model"].keys()
+    checkpoint.save(tmp_path / "plain.pt", {**latest, "arch": old["arch"], "model": plain})
+    agents = [
+        LearnedAgent(run.path / "checkpoints" / "latest.pt"),
+        LearnedAgent(tmp_path / "plain.pt"),
+    ]
+    state = GAME.new_initial_state(3)
+    while not state.is_terminal():
+        action, same = (agent.act(state) for agent in agents)
+        assert action == same
+        state.step(action)
+
+    without = replace(cfg, init=str(run.path / "checkpoints" / "latest.pt"), guess_coef=0.0)
+    dropped = Trainer(without, Run.create("tiny", {}, {}, root=tmp_path))
+    assert dropped.arch == old["arch"]
+    assert all(torch.equal(v, latest["model"][k]) for k, v in dropped.net.state_dict().items())
+
+
+def test_a_resumed_run_goes_on_guessing_and_cannot_start_to(tmp_path: Path) -> None:
+    cfg = tiny(steps=256, guess_coef=0.25, critic="16", average=0.9, eval_every=0)
+    path = train(cfg, root=tmp_path)
+    train(replace(cfg, steps=512), resume=str(path))
+    assert read_metrics(path, "update")[-1]["step"] >= 512
+    with pytest.raises(ValueError, match="architecture"):
+        Trainer(replace(cfg, guess_coef=0.0), Run.open(path), resume=True)
+
+
+def test_networks_from_before_the_guess_keep_their_address(tiny_checkpoint: Path) -> None:
+    """What a stored rating or game calls a network is a digest of its description and weights."""
+    payload = checkpoint.load(tiny_checkpoint)
+    kwargs = payload["arch"]["kwargs"]
+    assert nets.arch(**kwargs) == {"class": "mlp", "kwargs": {**kwargs}}
+    assert set(kwargs) == {"obs_size", "n_actions", "hidden"}
+    assert not any(k.startswith("tickets") for k in nets.build(payload["arch"]).state_dict())
+
+
+def test_a_run_takes_over_the_critic_of_the_one_it_starts_from(tmp_path: Path) -> None:
+    cfg = tiny(steps=256, critic="16", eval_every=0)
+    first = checkpoint.load(train(cfg, root=tmp_path) / "checkpoints" / "latest.pt")
+    assert first["critic"]["body.2.weight"].any(), "it learned something"
+    checkpoint.save(tmp_path / "first.pt", first)
+    run = Run.create("tiny", {}, {}, root=tmp_path)
+    critic = Trainer(replace(cfg, init=str(tmp_path / "first.pt")), run).critic
+    assert critic is not None
+    assert all(torch.equal(v, first["critic"][k]) for k, v in critic.state_dict().items())

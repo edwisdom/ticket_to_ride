@@ -31,6 +31,10 @@ KINDS = ("claim", "draw_faceup", "draw_blind", "draw_tickets", "keep", "pass")
 #: tickets to keep from a draw. The fifth, game over, has no decisions.
 PHASES = ("initial_keep", "main", "second_draw", "keep")
 
+#: The hands a seat can keep of its three opening tickets, for logging: two of them, by what
+#: they are worth, or all three.
+OPENING_HANDS = ("cheapest_two", "middle_two", "dearest_two", "three")
+
 #: The older observation versions each version begins with, value for value. Keyed by the
 #: running version, so a bump refuses every older checkpoint until someone who knows what it
 #: changed adds its line here.
@@ -167,6 +171,30 @@ def ticket_fields(map_name: str) -> TicketFields:
                 max_points=float(max(points for _, _, points in data["tickets"])),
             )
     raise LookupError("the observation has no tickets block")
+
+
+@cache
+def hidden_tickets(map_name: str) -> slice:
+    """Where `VecEnv.observe_hidden` says which tickets the other seat of two holds: one flag for
+    each ticket on the board. That view is the seat's own observation from `own_hand` on."""
+    f = ticket_fields(map_name)
+    start = f.offset + f.held - field_offset(map_name, "own_hand", "counts")
+    return slice(start, start + f.count * f.stride, f.stride)
+
+
+@cache
+def opening_keeps(map_name: str) -> tuple[list[int], list[int], int]:
+    """The three ways to keep two opening tickets, as actions and as where the observation says
+    what each pair is worth, and the action that keeps all three."""
+    (offset, stride), worth = next(
+        ((offset, stride), {name: at for name, at, *_ in fields}["points"])
+        for block, _count, stride, offset, fields in ttr_rust.obs_spec(map_name)
+        if block == "keep"
+    )
+    first = int(np.flatnonzero(action_kinds(map_name) == KINDS.index("keep"))[0])
+    # A keep's mask is its place among the keeps, from 1, and has a bit for each ticket.
+    pairs = [mask - 1 for mask in (0b011, 0b101, 0b110)]
+    return [first + i for i in pairs], [offset + i * stride + worth for i in pairs], first + 6
 
 
 @cache

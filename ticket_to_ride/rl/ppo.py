@@ -20,6 +20,15 @@ the current position, negated when the other seat is to move (two seats, zero-su
 the opponent's cards and tickets (`nets.Critic`), in training only. The policy network's own
 value heads go on learning from what its seat sees; they are what a finished agent reports.
 
+**Hands it would not pick.** With `random_opening_keeps` and `forced_ticket_draws` the
+environment now and then chooses a learner's tickets for it, so that it learns to play hands it
+would never choose, and then that they can be worth choosing. Those choices are not trained on
+as the learner's own; how it plays them is.
+
+**A guess at the other side's tickets.** With `guess_coef` the network also says which tickets
+the other side holds (`MLPPolicy.guess`), and learns it from the ones really held. Nothing that
+plays reads it.
+
 **What plays is an average.** With `average`, the weights that are evaluated, saved as `model`
 and later played are a running average of the learner's, which itself never stops moving.
 
@@ -46,12 +55,16 @@ from ticket_to_ride.rl import checkpoint, nets
 from ticket_to_ride.rl.agent import GreedyPolicy
 from ticket_to_ride.rl.encode import (
     KINDS,
+    OPENING_HANDS,
     PHASES,
     Contract,
     action_kinds,
     contract,
     field_offset,
+    hidden_tickets,
+    opening_keeps,
     phase_slice,
+    ticket_fields,
 )
 from ticket_to_ride.rl.league import LEARNER, SCRIPTED, League
 from ticket_to_ride.rl.shaping import TicketPotential
@@ -59,6 +72,9 @@ from ticket_to_ride.tracking import Run
 
 #: The phase index of a turn's main choice, where the action-type mix is read.
 MAIN = PHASES.index("main")
+
+#: The phases in which a seat chooses which tickets to keep: of the opening deal, and of a draw.
+OPENING, KEEP = PHASES.index("initial_keep"), PHASES.index("keep")
 
 #: Training game seeds start at a multiple of this, clear of the evaluation decks.
 TRAIN_SEEDS = 10_000_000_000
@@ -75,8 +91,9 @@ class TrainConfig:
     steps: int = 0
     minutes: float = 0.0
     patience: int = 0
-    #: Start from these weights (a checkpoint); the optimizer starts fresh. The run trains that
-    #: network, reading the inputs it reads, also when this build observes more.
+    #: Start from these weights (a checkpoint), the critic's too if it has one; the optimizers
+    #: start fresh. The run trains that network, reading the inputs it reads, also when this
+    #: build observes more.
     init: str = ""
     # -- environments
     n_envs: int = 512
@@ -131,6 +148,19 @@ class TrainConfig:
     #: The draw is not trained on as the learner's choice; the keep that follows is. 0: off.
     forced_ticket_draws: float = 0.0
     forced_draw_trains: int = 20
+    #: Random opening hands: with this probability, drawn for each seat by itself, the
+    #: environment picks which opening tickets a learner keeps, every legal choice alike, all
+    #: three among them. The pick is not trained on as the learner's choice; how the learner
+    #: plays the hand is. 0: off.
+    random_opening_keeps: float = 0.0
+    #: The entropy bonus where tickets are chosen, at the opening and after a draw, as a multiple
+    #: of the bonus everywhere else. Above 1 it keeps the learner trying hands it rates a little
+    #: lower, which it would otherwise stop learning about. 1: the same as everywhere.
+    ticket_entropy: float = 1.0
+    #: Weight of the guess at the other side's tickets, relative to the policy loss: the
+    #: cross-entropy of "does it hold this one?", averaged over the tickets of the board. The
+    #: network gains an output for it. 0: no guess, and no such output.
+    guess_coef: float = 0.0
     #: Count ticket points in the return: the potential ends at `ticket_shaping` x the
     #: final ticket points instead of 0, so the objective becomes win + that bonus. Not
     #: win-optimal by design -- it trains a ticket-playing style specialist for the league.
@@ -164,6 +194,12 @@ class TrainConfig:
     eval_against: tuple[str, ...] = ()
     # -- checkpoints
     checkpoint_minutes: float = 15.0
+
+    @property
+    def sees_hidden(self) -> bool:
+        """Whether training reads the other side's cards and tickets: for the critic, or as
+        what the guess at tickets should have been."""
+        return bool(self.critic) or self.guess_coef > 0
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> TrainConfig:
@@ -240,10 +276,13 @@ class Games:
     def __init__(self) -> None:
         self.labels: list[str] = []
         self.rows: list[np.ndarray] = []
+        #: How many opening tickets the environment picked for the seat; 0 if it chose itself.
+        self.picked: list[np.ndarray] = []
 
-    def add(self, labels: list[str], rows: np.ndarray) -> None:
+    def add(self, labels: list[str], rows: np.ndarray, picked: np.ndarray) -> None:
         self.labels.extend(labels)
         self.rows.append(rows)
+        self.picked.append(picked)
 
     def metrics(self) -> dict[str, float]:
         out: dict[str, float] = {}
@@ -260,6 +299,14 @@ class Games:
             out[f"games/vs_{label}/score"] = float(part[:, 0].mean())
             out[f"games/vs_{label}/win"] = float(part[:, 1].mean())
             out[f"games/vs_{label}/margin"] = float(part[:, 2].mean())
+        picked = np.concatenate(self.picked)
+        for size, name in ((2, "two"), (3, "three")):
+            part = table[picked == size]
+            if len(part):
+                out[f"games/picked_{name}/count"] = float(len(part))
+                out[f"games/picked_{name}/score"] = float(part[:, 0].mean())
+                out[f"games/picked_{name}/tickets_kept"] = float(part[:, 3].mean())
+                out[f"games/picked_{name}/tickets_made"] = float(part[:, 4].mean())
         return out
 
 
@@ -275,9 +322,10 @@ class Rollout:
         self.logp = torch.zeros((t, n), device=device)
         self.value = torch.zeros((t, n), device=device)
         self.vmargin = torch.zeros((t, n), device=device)
-        #: What the acting seat could not see (`VecEnv.observe_hidden`), for the critic.
+        #: What the acting seat could not see (`VecEnv.observe_hidden`), for the critic and the
+        #: guess at tickets.
         self.hidden: torch.Tensor | None = None
-        if cfg.critic:
+        if cfg.sees_hidden:
             self.hidden = torch.zeros((t, n, env.hidden_size), device=device)
         self.valid = np.zeros((t, n), dtype=bool)
         self.seat = np.zeros((t, n), dtype=np.int64)
@@ -327,8 +375,13 @@ class Collector:
         self.kinds = action_kinds(cfg.map)
         self.draw_tickets = KINDS.index("draw_tickets")
         self.draw_tickets_action = int(np.flatnonzero(self.kinds == self.draw_tickets)[0])
+        self.keep_three = opening_keeps(cfg.map)[2]
         self.my_trains = field_offset(cfg.map, "clock", "my_trains")
+        self.at_opening = phase_slice(cfg.map).start + OPENING
         self.forced_draws = 0
+        #: How many opening tickets the environment picked for each seat of the games under way.
+        self.picked = np.zeros((n, 2), dtype=np.int64)
+        self.picks = 0
         self.rng = np.random.default_rng(cfg.seed + 2)
         self.trains = int(ttr_rust.board_summary(cfg.map)["trains_per_player"])
         self.potential = (
@@ -367,7 +420,7 @@ class Collector:
         for t in range(self.cfg.horizon):
             cur, role = self._observe()
             chosen = self._decide(net, critic, rollout, t, role)
-            forced = self._force_ticket_draws(role, chosen)
+            forced = self._force_ticket_draws(role, chosen) | self._pick_openings(role, cur, chosen)
             self._advance(rollout, t, cur, (role == LEARNER) & ~forced, chosen)
         self._bootstrap(net, critic, rollout)
 
@@ -389,6 +442,23 @@ class Collector:
         self.forced_draws += int(forced.sum())
         return forced
 
+    def _pick_openings(self, role: np.ndarray, cur: np.ndarray, chosen: np.ndarray) -> np.ndarray:
+        """At the opening, now and then, the environment picks which tickets a learner keeps,
+        every legal choice alike. As with a forced draw, `chosen` is rewritten in place, and the
+        rows returned are not the learner's decisions."""
+        share = self.cfg.random_opening_keeps
+        if share <= 0:
+            return np.zeros(len(role), dtype=bool)
+        opening = (role == LEARNER) & (self.obs[:, self.at_opening] == 1)
+        forced = opening & (self.rng.random(len(role)) < share)
+        rows = np.flatnonzero(forced)
+        if len(rows):
+            luck = 1.0 - self.rng.random((len(rows), self.mask.shape[1]))  # Never 0.
+            chosen[rows] = (luck * self.mask[rows]).argmax(1)
+            self.picked[rows, cur[rows]] = np.where(chosen[rows] == self.keep_three, 3, 2)
+            self.picks += len(rows)
+        return forced
+
     def _observe(self) -> tuple[np.ndarray, np.ndarray]:
         """Every environment's observation and mask; who is to move, and in what role."""
         tick = time.perf_counter()
@@ -403,7 +473,7 @@ class Collector:
         """The position every environment is in, for whoever is to move."""
         self.env.observe_current(self.obs)
         self.env.legal_masks(self.mask)
-        if self.cfg.critic:
+        if self.cfg.sees_hidden:
             self.env.observe_hidden(self.hidden)
 
     def _evaluate(
@@ -413,14 +483,17 @@ class Collector:
         obs: torch.Tensor,
         mask: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor | None]:
-        """`(logits, value, margin, hidden)`: the values with what the critic adds to them."""
+        """`(logits, value, margin, hidden)`: the values with what the critic adds to them, and
+        what the acting seats cannot see, if training reads it."""
         h = net.features(obs)
         logits, value, vmargin = net.heads(h, mask)
-        if critic is None:
+        if not self.cfg.sees_hidden:
             return logits, value, vmargin, None
         hidden = torch.from_numpy(self.hidden).to(self.device)
-        more, more_margin = critic(h, hidden)
-        return logits, value + more, vmargin + more_margin, hidden
+        if critic is not None:
+            more, more_margin = critic(h, hidden)
+            value, vmargin = value + more, vmargin + more_margin
+        return logits, value, vmargin, hidden
 
     def _decide(
         self,
@@ -558,13 +631,14 @@ class Collector:
             ],
             axis=1,
         )
-        self.games.add([self.labels[i] for i in e[g]], rows)
+        self.games.add([self.labels[i] for i in e[g]], rows, self.picked[e[g], s])
         # The opponent's score estimate, from games with one learner seat (not self-play).
         for i in np.flatnonzero((roles == LEARNER).sum(axis=1) == 1):
             mine = int(np.flatnonzero(roles[i] == LEARNER)[0])
             label = self.labels[e[i]]
             self.league.record(label, int(roles[i, 1 - mine]), float(score[i, mine]))
         self.ticket_draws[e] = 0
+        self.picked[e] = 0
         for env_index in e:
             self._assign(int(env_index))
         self.finished += n
@@ -661,6 +735,10 @@ class Learner:
         kinds = torch.from_numpy(action_kinds(cfg.map)).to(device)
         self.kind_onehot = torch.nn.functional.one_hot(kinds, len(KINDS)).float()
         self.phases = phase_slice(cfg.map)
+        self.held = hidden_tickets(cfg.map)
+        pairs, worth, three = opening_keeps(cfg.map)
+        self.pairs, self.pair_worth = (torch.tensor(x, device=device) for x in (pairs, worth))
+        self.three = three
         self.entropy_coef = cfg.entropy
         self.magnet: nets.MLPPolicy | None = None
         if cfg.kl_coef > 0:
@@ -789,7 +867,18 @@ class Learner:
         m_loss = (vmargin - batch.mret[sel]).pow(2).mean()
         probs = logp_all.exp()
         entropy = -(probs * logp_all).sum(-1)
-        loss = pg + cfg.value_coef * v_loss + cfg.margin_coef * m_loss - ent_coef * entropy.mean()
+        phase = obs[:, self.phases].argmax(-1)
+        bonus = entropy
+        if cfg.ticket_entropy != 1:
+            choosing = (phase == OPENING) | (phase == KEEP)
+            bonus = torch.where(choosing, cfg.ticket_entropy * entropy, entropy)
+        loss = pg + cfg.value_coef * v_loss + cfg.margin_coef * m_loss - ent_coef * bonus.mean()
+        guess = torch.zeros((), device=obs.device)
+        if cfg.guess_coef > 0:
+            assert batch.hidden is not None
+            held = batch.hidden[rows][:, self.held]
+            guess = torch.nn.functional.binary_cross_entropy_with_logits(net.guess(h), held)
+            loss = loss + cfg.guess_coef * guess
         kl = torch.zeros((), device=obs.device)
         if self.magnet is not None:
             with torch.no_grad():
@@ -813,11 +902,19 @@ class Learner:
                         norm,
                         kl,
                         c_loss,
+                        guess,
                     ]
                 )
             )
             if first:
-                diag.by_phase(obs[:, self.phases].argmax(-1), entropy, probs @ self.kind_onehot)
+                diag.by_phase(phase, entropy, probs @ self.kind_onehot)
+                diag.opening(phase, self._opening_hands(obs, probs))
+
+    def _opening_hands(self, obs: torch.Tensor, probs: torch.Tensor) -> torch.Tensor:
+        """The policy's mass on each of `OPENING_HANDS`. Only an opening row's means anything."""
+        by_worth = obs[:, self.pair_worth].argsort(1)
+        pairs = probs[:, self.pairs].gather(1, by_worth)
+        return torch.cat([pairs, probs[:, self.three, None]], 1)
 
     def _teach_critic(
         self,
@@ -879,6 +976,7 @@ class Diagnostics:
         "grad_norm",
         "kl_magnet",
         "critic_loss",
+        "guess_loss",
     )
 
     def __init__(self, device: str) -> None:
@@ -887,6 +985,7 @@ class Diagnostics:
         self.entropy = torch.zeros(len(PHASES) + 1, device=device)
         self.count = torch.zeros(len(PHASES) + 1, device=device)
         self.kind_mass = torch.zeros(len(KINDS), device=device)
+        self.hand_mass = torch.zeros(len(OPENING_HANDS), device=device)
 
     def add(self, values: torch.Tensor) -> None:
         self.sums += values
@@ -898,6 +997,11 @@ class Diagnostics:
         self.entropy.index_add_(0, phase, entropy)
         self.count.index_add_(0, phase, torch.ones_like(entropy))
         self.kind_mass += mass[phase == MAIN].sum(0)
+
+    def opening(self, phase: torch.Tensor, mass: torch.Tensor) -> None:
+        """How often the policy itself would keep each kind of opening hand. Forced to play big
+        hands, it can get good at them and still never choose one, and that would show here."""
+        self.hand_mass += (mass * (phase == OPENING)[:, None]).sum(0)
 
     def summary(self) -> dict[str, float]:
         totals = (self.sums / max(self.batches, 1)).cpu().numpy()
@@ -911,6 +1015,11 @@ class Diagnostics:
         if mass.sum() > 0:
             for i, kind in enumerate(KINDS):
                 stats[f"policy/main_p_{kind}"] = float(mass[i] / mass.sum())
+        if count[OPENING] > 0:
+            hands = self.hand_mass.cpu().numpy() / count[OPENING]
+            stats |= {
+                f"policy/opening_p_{k}": float(v) for k, v in zip(OPENING_HANDS, hands, strict=True)
+            }
         return stats
 
 
@@ -932,12 +1041,7 @@ class Trainer:
         if payload is not None:
             # A network from before the observation grew goes on reading what it learned from.
             self.contract = Contract(**payload["contract"])
-        self.arch = nets.arch(self.contract.obs_size, self.contract.n_actions, list(cfg.hidden))
-        net = nets.build(self.arch)
-        if payload is not None:
-            if payload["arch"] != self.arch:
-                raise ValueError(f"{start}: architecture {payload['arch']} != {self.arch}")
-            net.load_state_dict(payload["model"])
+        self.arch, net = self._network(payload, resume)
         self.net = net.to(self.device)
         #: What plays: evaluated, saved as a checkpoint's `model`. The learner's own weights
         #: without averaging.
@@ -947,11 +1051,7 @@ class Trainer:
         # resumed run continues past every game played so far rather than replaying them.
         base = TRAIN_SEEDS * (cfg.seed + 1) + self.progress.updates * cfg.n_envs * cfg.horizon
         self.env = ttr_rust.VecEnv(cfg.map, 2, cfg.n_envs, base)
-        self.critic = (
-            nets.Critic(cfg.hidden[-1], self.env.hidden_size, list(cfg.critic)).to(self.device)
-            if cfg.critic
-            else None
-        )
+        self.critic = self._critic(payload)
         self.learner = Learner(cfg, self.net, self.device, self.critic)
         frozen_mode = cfg.frozen_mode or (
             "greedy" if cfg.opponents.startswith("frozen:") else "sample"
@@ -994,6 +1094,33 @@ class Trainer:
         self.started = time.perf_counter()
         self.last_checkpoint = time.perf_counter()
         self._reference_policies: list[tuple[str, GreedyPolicy]] | None = None
+
+    def _network(
+        self, payload: dict[str, Any] | None, resume: bool
+    ) -> tuple[dict[str, Any], nets.MLPPolicy]:
+        """The network this run trains, with the weights of the checkpoint it starts from."""
+        cfg = self.cfg
+        tickets = ticket_fields(cfg.map).count if cfg.guess_coef > 0 else 0
+        arch = nets.arch(self.contract.obs_size, self.contract.n_actions, list(cfg.hidden), tickets)
+        net = nets.build(arch)
+        if payload is not None:
+            # A new run may teach a network to guess tickets that never did, or stop. A resumed
+            # one may not: its optimizer knows the network as it was.
+            same = (lambda description: description) if resume else nets.without_guess
+            if same(payload["arch"]) != same(arch):
+                raise ValueError(f"the checkpoint's architecture {payload['arch']} != {arch}")
+            nets.start_from(net, payload["model"])
+        return arch, net
+
+    def _critic(self, payload: dict[str, Any] | None) -> nets.Critic | None:
+        """The value that sees both hands, as the checkpoint had it if it had one."""
+        cfg = self.cfg
+        if not cfg.critic:
+            return None
+        critic = nets.Critic(cfg.hidden[-1], self.env.hidden_size, list(cfg.critic))
+        if payload is not None and "critic" in payload:
+            critic.load_state_dict(payload["critic"])
+        return critic.to(self.device)
 
     # -- checkpoints -----------------------------------------------------
 
@@ -1161,12 +1288,13 @@ class Trainer:
                 "time/minutes": self.elapsed() / 60,
                 "policy/mask_violations": float(self.collector.mask_violations),
                 "explore/forced_ticket_draws": float(self.collector.forced_draws),
+                "explore/random_opening_keeps": float(self.collector.picks),
                 "progress/games": float(p.games),
                 "progress/updates": float(p.updates),
             }
             for key in timing:
                 timing[key] = 0.0
-            self.collector.forced_draws = 0
+            self.collector.forced_draws = self.collector.picks = 0
             stats |= self.league.metrics()
             self.run.log("update", p.steps, stats)
             games = self.collector.games.metrics()

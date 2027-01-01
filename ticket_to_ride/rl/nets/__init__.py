@@ -30,9 +30,12 @@ class MLPPolicy(nn.Module):
     `V_win` predicts the acting seat's return (+1 win, 0 draw, -1 loss) and drives GAE.
     `V_margin` predicts `tanh(margin / scale)` of the final score margin: an auxiliary head
     (PLAN.md §6.3), trained alongside, never part of the policy's objective.
+
+    With `tickets`, the number on the board, it also guesses the other side's hand
+    (`guess`): another auxiliary head. Nothing that plays reads it.
     """
 
-    def __init__(self, obs_size: int, n_actions: int, hidden: list[int]) -> None:
+    def __init__(self, obs_size: int, n_actions: int, hidden: list[int], tickets: int = 0) -> None:
         super().__init__()
         self.obs_size = obs_size
         layers: list[nn.Module] = []
@@ -44,6 +47,11 @@ class MLPPolicy(nn.Module):
         self.logits = nn.Linear(width, n_actions)
         self.value = nn.Linear(width, 1)
         self.margin = nn.Linear(width, 1)
+        self.tickets = nn.Linear(width, tickets) if tickets else None
+        if self.tickets is not None:
+            # From zero, so at first it doesn't move the trunk that a trained network brings.
+            nn.init.zeros_(self.tickets.weight)
+            nn.init.zeros_(self.tickets.bias)
 
     def features(self, obs: torch.Tensor) -> torch.Tensor:
         """The trunk's last layer: what every head reads."""
@@ -54,6 +62,11 @@ class MLPPolicy(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         logits = self.logits(h).masked_fill(~mask, MASKED)
         return logits, self.value(h).squeeze(-1), self.margin(h).squeeze(-1)
+
+    def guess(self, h: torch.Tensor) -> torch.Tensor:
+        """For each ticket, how likely the other side is to hold it, as a logit."""
+        assert self.tickets is not None, "this network was not trained to guess tickets"
+        return self.tickets(h)
 
     def forward(
         self, obs: torch.Tensor, mask: torch.Tensor
@@ -96,12 +109,11 @@ class Critic(nn.Module):
 CLASSES: dict[str, type[MLPPolicy]] = {"mlp": MLPPolicy}
 
 
-def arch(obs_size: int, n_actions: int, hidden: list[int]) -> dict[str, Any]:
-    """The self-description of an MLP, as checkpoints store it."""
-    return {
-        "class": "mlp",
-        "kwargs": {"obs_size": obs_size, "n_actions": n_actions, "hidden": list(hidden)},
-    }
+def arch(obs_size: int, n_actions: int, hidden: list[int], tickets: int = 0) -> dict[str, Any]:
+    """The self-description of an MLP, as checkpoints store it. A network that guesses no
+    tickets is described as it was before any did, so its content address stays the same."""
+    kwargs: dict[str, Any] = {"obs_size": obs_size, "n_actions": n_actions, "hidden": list(hidden)}
+    return {"class": "mlp", "kwargs": kwargs | ({"tickets": tickets} if tickets else {})}
 
 
 def build(description: dict[str, Any]) -> MLPPolicy:
@@ -110,6 +122,19 @@ def build(description: dict[str, Any]) -> MLPPolicy:
     if cls is None:
         raise ValueError(f"unknown network class {description['class']!r}; known: {list(CLASSES)}")
     return cls(**description["kwargs"])
+
+
+def without_guess(description: dict[str, Any]) -> dict[str, Any]:
+    """An `arch` dict less the guess at tickets: what two networks share when one can start from
+    the other."""
+    kwargs = {k: v for k, v in description["kwargs"].items() if k != "tickets"}
+    return {**description, "kwargs": kwargs}
+
+
+def start_from(net: MLPPolicy, weights: dict[str, torch.Tensor]) -> None:
+    """Take over the weights of a network that is the same but perhaps for the guess at tickets:
+    that one output then starts anew, or is left behind."""
+    net.load_state_dict({k: weights.get(k, new) for k, new in net.state_dict().items()})
 
 
 def parameters(module: nn.Module) -> int:
