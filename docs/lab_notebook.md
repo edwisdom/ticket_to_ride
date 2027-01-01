@@ -44,6 +44,8 @@ Ride (US map) over enough games to be sure.
 | Dec 31 | The agent guesses its opponent's tickets | 71.5% against itself without the guess. Against DeepTTR's network it turns 43% into 59% |
 | Dec 31 | A second night of self-play | Beats the first night's network 64% of the time, over 20,000 games |
 | Dec 31 | First games against another program | DeepTTR's network beats our newest one in 61.5% of games. Our full agent, looking ahead, beats that network in 59.2%. When DeepTTR looks ahead too, on its small network, ours wins 59 of 100 |
+| Dec 31 | The friend plays our newest agent twice | It wins both, 122–107 and 118–105 |
+| Jan 1, 2027 | We take our lost games against DeepTTR apart | Our network alone loses 22 in 100 by its late routes, and more practice doesn't find the better ones |
 
 ## Decisions, and why
 
@@ -131,7 +133,9 @@ noisier: three in ten were no better than the move they replaced, against one in
 searched from the third of four betting rounds. The Stratego program guesses and searches before every move. *How it
 turned out:* looking from the first move on wins 59.8% against DeepTTR's network, and starting at 30 trains 59.2%, on
 the same 250 deals: a difference of 0.6 ± 4.2 points. So we keep 30. A gain or loss of up to about 4 points could
-still hide in there.
+still hide in there. *What we missed:* that test used our cautious rule for changing a move, which changes only 2% of
+the first moves, so it couldn't have shown much. By the agent's own forecasts a bolder rule also gains between 42 and
+31 trains, and hardly anything before (January 1). A match has to say.
 
 **Keep look-ahead out of training** (Dec 30). Training plays about 600 games and takes 16 gradient steps a second.
 Looking ahead at every late move would take some 15 seconds of one core for each game, about a thousand times fewer
@@ -153,6 +157,11 @@ and costs nothing we could measure.
 mostly buy back what we have. *Cost:* we still can't say how much of the first night was luck. *How it turned
 out:* 63.7% against the first night's network over 20,000 games. It gained about 100 Elo against its own
 kind, 70 against DeepTTR and 23 against H6, and was still improving when it stopped.
+
+**Put both additions into one night** (Dec 31). The third night practises random hands of tickets and also learns to
+guess the other side's. Edwin wanted both. *Cost:* whatever comes out, we can't say which of the two did it. Two runs to
+compare would have taken two nights. Three trials of ten minutes came first. They could only catch damage, and found a
+dip of two points.
 
 **Play every game in both engines at once** (Dec 31). To play DeepTTR, both programs get the same deal, each
 reads the game from its own engine, and every card, legal move and score is compared as they go. *Cost:* a
@@ -476,6 +485,49 @@ the point. But the games where it stops at two aren't like the others. Swapping 
 the deal said the opposite. And a day earlier we had proposed dropping "draws extra tickets" from the
 finish line, as a sign the agent no longer needed.
 
+## Where the games go (found Jan 1)
+
+*While the third night trained, we took our lost games against DeepTTR apart. The new part isn't where we lose, but why
+training alone doesn't mend it.*
+
+| Games lost in 100, against DeepTTR's large network | Our network alone | The full agent |
+|---|---|---|
+| Which route to claim, once a side is down to 30 trains | 22 ± 4 | 6 ± 5, by not knowing the tickets |
+| Dearer tickets, which DeepTTR picks and finishes | 10 ± 5 | not measured |
+| Moves before 30 trains, as far as our look-ahead can tell | 3 ± 2 | 1 ± 4 |
+| Our own last turn | 2 ± 1 | 0 |
+
+The rows overlap, so they don't add up. They come from swapping one thing at a time on the same deals.
+
+**Practice doesn't find the late routes.** In 500 games look-ahead replaced 1,085 of the network's moves. Six in ten of
+its choices had less than 1 chance in 100,000 of ever being tried in training. After 1.9 billion more decisions, the
+third night's network gives them no more. A move that is never tried is never learned, however long it trains. Drawing
+tickets in mid-game has the same problem, at less than 1 in a billion.
+
+**Our look-ahead was too cautious.** A move had to look about 12 wins in 100 better before it replaced the network's
+own. We set that on December 30, when it still imagined random tickets and its forecasts were far too rosy, and didn't
+set it again once it could guess. A bolder rule spends the same number of trial games on telling the best few moves
+apart, and then plays the best. It changes 62% of late moves instead of 18%. By the agent's own forecasts that is worth
+1.4 ± 0.4 more wins per 100 looks, on top of 3.1. Those forecasts have flattered us before, so 2,000 games each
+against DeepTTR will decide.
+
+**Its guess took DeepTTR for one of us.** Half of the guess asks what our own network would have done. DeepTTR plays
+enough like it to be half believed, and that made the guess worse: the hand it really held got 1 chance in 174, where
+without that half it gets 1 in 118. The bolder rule trusts that half less.
+
+**The network can be taught the late routes, but not yet to our profit.** In 56,000 positions from its own games we
+played 13 moves each on to the end, and a small extra network, the same one for every route, learned from the results.
+
+| Our network alone, on the same deals | With the lessons | Without |
+|---|---|---|
+| Against itself without them, 4,000 games | 57.6% ± 1.2% | |
+| Against DeepTTR's small network, 500 games | 57.8% ± 4.1% | 44.2% ± 4.2% |
+| Against DeepTTR's large network, 300 games | 41.7% ± 5.1% | 40.7% ± 5.2% |
+
+So it beat the smaller rival and hardly helped against the larger one. Look-ahead also finds most of these routes by
+itself, so the full agent may gain nothing. Teaching the whole network instead of a small extra one taught it nothing,
+or wrecked it.
+
 ## Other things that went wrong
 
 - **The plan feature was cut short** for 43–44% of open tickets in H3 games, because a
@@ -547,7 +599,8 @@ in that same `runs` folder and nowhere else: `2026-12-29-fresh-look`, `2026-12-3
 `play.db` there. Cleaning up that worktree would delete them all. The 123–4 win over the old H3
 isn't in any of these databases, only in the worklog. The second night's training run and the tests of the
 ticket guess are in `.claude/worktrees/guess-tickets-f1ac33/runs`. Its network is also in `champions` in the
-first folder.
+first folder. The third night is in `.claude/worktrees/bigger-hands-d21fb5/runs`, and the search for what holds the
+agent back, with the taught network, in `.claude/worktrees/strongest-bot-13a6ed/runs/2027-01-01-what-next`.
 
 ## Related work
 
@@ -576,8 +629,11 @@ read once. The details are in the folder `2026-12-31-ticket-guessing`.
 - How good is the night's agent against a strong person who is taking their time? Two quick games
   with Edwin can't say.
 - Would practice with bigger hands of tickets close the gap to DeepTTR?
-- Would the network play better if it also had to guess the other side's tickets at every position?
-- How much of what look-ahead finds can the network learn to play by itself?
+- Would the network play better if it also had to guess the other side's tickets at every position? As a guess for
+  look-ahead it is no help: our small one finds DeepTTR's real tickets three times as well.
+- How do we teach a move that the network never tries, such as drawing tickets in mid-game?
+- Does a bolder look-ahead win more games, or only by its own forecasts?
+- Does the full agent gain anything from a network that was taught the late routes?
 - Does ours beat DeepTTR's large network when both look ahead? We expect about even. Showing that a 55% win rate is
   better than even takes about 600 games.
 - How strong is DeepTTR against people? Nobody has published games that say.
