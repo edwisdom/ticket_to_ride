@@ -11,7 +11,74 @@ DeepTTR's network beats ours because it takes bigger tickets and finishes them
 ([lab_notebook.md](lab_notebook.md), "The rival that plays its tickets"). Ours has only ever met itself, with two cheap
 tickets on nearly every side. Training now has two additions, both off by default.
 
-*The third night is still running; its results come here when it stops at 9:00.*
+**The third night trained with both. It made a better network, and by the rule set beforehand the new champion.** It wins
+42.9% of its games against DeepTTR's network, where the second night's won 38.5%, and 57.2% against the second night's
+own. It finishes more of the tickets it holds. It still never chooses a bigger hand, and its guess at the other side's
+tickets is worse than the one look-ahead uses now.
+
+### What the third night brought
+
+2.4 billion decisions from 0:19 to 8:59, at 77,000 a second, without a break. What plays is the average of the weights
+at the end: `runs/20270101-001854-selfplay-third-night-5cc0a4e53c/checkpoints/latest.pt` in the worktree
+`bigger-hands-d21fb5` (not in git). In each row both networks played the same deals.
+
+| | second night | third night | difference |
+| --- | --- | --- | --- |
+| wins against DeepTTR's network, 1,000 games | 38.5% ± 2.8% | **42.9% ± 2.9%** | **+4.5 ± 3.9** |
+| the same on new deals, 2,000 games | 36.9% ± 2.0% | 44.0% ± 2.1% | +7.1 ± 2.7 |
+| tickets it finishes when DeepTTR chooses them, 500 games | 66.4% ± 3.0% | 74.6% ± 2.5% | +8.2 ± 3.2 |
+| wins against DeepTTR's network with those tickets | 30.2% ± 3.9% | 38.4% ± 3.9% | +8.2 ± 5.0 |
+| tickets it finishes when it must keep all three, 2,000 games against itself | 56.3% ± 1.3% | 58.8% ± 1.3% | +2.5 ± 1.3 |
+| wins against DeepTTR's network, looking ahead, 500 games | 59.2% ± 4.2% | **65.6% ± 3.8%** | **+6.4 ± 5.2** |
+| wins against the second night's network, 4,000 games | | **57.2% ± 1.3%** | |
+
+DeepTTR finishes 88% of its own tickets when nobody looks ahead. The rule was: clearly more wins than 38.5% in the first
+row, and at least half in the last. The second row was added because the first left little room, and does not count
+for the rule.
+
+- **Bigger hands cost it less than they did.** With the tickets that DeepTTR would choose, the second night's network won
+  7.2 ± 3.9 games in 100 fewer than with its own. For the third night's that is 2.8 ± 4.1.
+- **But it does not choose them.** On 20,000 offers its first choice is the second night's in 91%: two tickets for 23
+  points, and all three in 1.8% of offers, where it was 1.7%. While the bonus was large it tried three in 8% of its
+  openings. As the bonus faded, that fell to 2.4%.
+- **That is no longer for want of trying.** After a night of such hands the critic puts keeping all three 17.6 wins in
+  100 below the best choice on the median offer (14.0 before). Games agree: made to keep three, it wins 32.8% against
+  itself. So for this network, against itself, the cheap hand really is the better one.
+- **It still never decides to draw tickets in mid-game**, as expected from the trials.
+- **We can't say what did it.** No run went without the additions, so it may be just another night of training. It gained
+  8.2 ± 5.0 wins in 100 with DeepTTR's hands and 6.2 ± 2.2 with its own (both rows above): too close to tell whether the
+  practice with bigger hands is behind it.
+- **Against DeepTTR it isn't clear that a night brings less than the one before.** The second night added 8.9 ± 3.6 wins in
+  100 (1,000 games) and the third 6.2 ± 2.2 (3,000). Against the network before it each did add less: the second night's
+  won 63.7%, the third night's 57.2%.
+- **The first hours only won back what starting again costs.** It scored 47.6% against the network it began as over the
+  first 400 million decisions, 50.5% over the next 400 million, and 57.3% over the last. Starting again means a high
+  learning rate and a large bonus for variety.
+
+### How good its own guess is
+
+How many times likelier than by even odds each guess finds DeepTTR's real tickets, over 10,770 decisions in 200 games of
+the second night's network:
+
+| trains of the side with fewest | the network's own guess | the guess in use | own / in use |
+| --- | --- | --- | --- |
+| 45 | 0.8 | 1.0 | 0.75 [0.68, 0.83] |
+| 41–44 | 0.7 | 0.9 | 0.81 [0.64, 1.04] |
+| 36–40 | 0.7 | 1.2 | 0.55 [0.43, 0.68] |
+| 31–35 | 1.3 | 1.7 | 0.77 [0.55, 1.06] |
+| 26–30 | 1.7 | 2.4 | 0.74 [0.51, 1.05] |
+| 21–25 | 2.1 | 3.6 | 0.59 [0.41, 0.86] |
+| 16–20 | 3.3 | 6.0 | 0.54 [0.36, 0.81] |
+| 11–15 | 3.3 | 9.8 | 0.34 [0.21, 0.54] |
+| 0–10 | 6.2 | 37.0 | 0.17 [0.11, 0.25] |
+| **30 or fewer, where look-ahead asks** | **3.6** | **10.4** | **0.34 [0.25, 0.47]** |
+
+- **Early on it is worse than even odds.** It learned from games where the other side mostly holds what our own network
+  would keep, and DeepTTR keeps other hands. In its own games it finds them 1.4 times likelier at 45 trains.
+- **Late in the game it reads the track less well than the small network does**, even in its own games: 13.8 against 21.7
+  at 15 trains or fewer.
+- Look-ahead should keep the guess it has.
+
 
 ### What training can do now (`rl/ppo.py`)
 
