@@ -49,7 +49,9 @@ class Settings:
     #: The same for each claim.
     claim: float = 0.01
     #: A stranger's chance of making the claim it made, as a logarithm. Our network gives its own
-    #: claims about -1.6 on average, and those of the heuristic bots about -7.5.
+    #: claims about -1.6 on average, and those of the heuristic bots about -7.5. DeepTTR's get
+    #: -4.5, and there the guess is better off without our network: -3 is on trial
+    #: (`lookahead.BOLD`).
     stranger: float = -4.0
     #: How many ways the other side's cards may have come to it.
     histories: int = 32

@@ -76,8 +76,16 @@ class Rule:
 RULE = Rule()
 
 #: On trial, and played only by who asks for it: as many playouts, spent on telling the best moves
-#: apart, and then it plays whichever won most (docs/WORKLOG.md, 2027-01-01).
-BOLD = Rule(finalists=10, deals=20, then=((5, 40), (2, 60)), min_gain=0.0, min_errors=0.0)
+#: apart, and then it plays whichever won most. And its guess at the tickets asks our own network
+#: only about a side that plays much like it (docs/WORKLOG.md, 2027-01-01).
+BOLD = Rule(
+    finalists=10,
+    deals=20,
+    then=((5, 40), (2, 60)),
+    min_gain=0.0,
+    min_errors=0.0,
+    guess=Settings(stranger=-3.0),
+)
 
 
 @dataclass(frozen=True)
