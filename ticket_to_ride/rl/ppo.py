@@ -29,9 +29,6 @@ as the learner's own; how it plays them is.
 the other side holds (`MLPPolicy.guess`), and learns it from the ones really held. Nothing that
 plays reads it.
 
-**A rule for every route.** With `route_rule` the network also judges all routes alike, by what
-claiming them would change (`nets.RouteRule`), and not only each by weights of its own.
-
 **Lessons.** With `lessons`, a small part of the network that rates every route by the same rule
 (`nets.RouteScorer`) learns from what many different moves led to in some of the positions
 reached, most of which self-play would never have made (`rl/lessons.py`). It learns from nothing
@@ -75,7 +72,6 @@ from ticket_to_ride.rl.encode import (
     phase_slice,
     reading,
     route_inputs,
-    rule_inputs,
     ticket_fields,
     width,
 )
@@ -120,11 +116,6 @@ class TrainConfig:
     #: starts from a checkpoint can gain one, and plays as before until it learns. 0: none, or the
     #: checkpoint's if that has one.
     route_scorer: int = 0
-    #: Judge every route by the same rule as well: how much each thing that claiming it would
-    #: change counts in this position (`nets.RouteRule`). It learns from self-play with the rest
-    #: of the network. One that starts from a checkpoint can gain it, and plays as before until it
-    #: learns. False: none, or the checkpoint's if that has one.
-    route_rule: bool = False
     # -- PPO
     lr: float = 3e-4
     lr_final: float = 3e-4
@@ -1108,21 +1099,15 @@ def describe(cfg: TrainConfig, payload: dict[str, Any] | None) -> tuple[dict[str
     """The network that `cfg` trains from the checkpoint `payload`, and what it reads and writes.
 
     One from before the observation grew goes on reading what it learned from. Only a route scorer
-    or a route rule reads the claims, so without either a new network reads all that comes before
-    them."""
+    reads the claims, so without one a new network reads all that comes before them."""
     saved: dict[str, Any] = payload["arch"]["kwargs"] if payload else {}
-    inputs = saved.get("obs_size", before_claims(cfg.map))
-    routes, rule = saved.get("routes"), saved.get("rule")
+    inputs, routes = saved.get("obs_size", before_claims(cfg.map)), saved.get("routes")
     tickets = ticket_fields(cfg.map).count if cfg.guess_coef > 0 else 0
     if cfg.route_scorer:
         routes = {"hidden": cfg.route_scorer, **route_inputs(cfg.map, TRAINS)}
-    if cfg.route_rule:
-        rule = rule_inputs(cfg.map)
     board = contract(cfg.map, 2)
-    arch = nets.arch(
-        inputs, board.n_actions, list(cfg.hidden), tickets=tickets, routes=routes, rule=rule
-    )
-    size = board.obs_size if routes or rule else inputs
+    arch = nets.arch(inputs, board.n_actions, list(cfg.hidden), tickets, routes)
+    size = board.obs_size if routes else inputs
     if payload and payload["contract"]["obs_size"] == size:
         return arch, Contract(**payload["contract"])
     return arch, reading(cfg.map, size)

@@ -6,8 +6,8 @@ it (PLAN.md §10).
 
 Phase 6.0 runs a plain MLP: the observation is already engineered (`remaining_cost`,
 the plan, fragility; §6.1), and the 3.4 spike's 2x512 reached H6's level in 23M steps.
-§6.2's entity encoder waits until the MLP stalls. What it lacks most, one judgement shared by
-every route, can be added to it: `RouteRule` learns from self-play, `RouteScorer` from lessons.
+§6.2's entity encoder waits until the MLP stalls. What it lacks most, one scorer shared by every
+route, can be added to it (`RouteScorer`).
 """
 
 from __future__ import annotations
@@ -104,41 +104,6 @@ class RouteScorer(nn.Module):
         return says[..., 0] + says[..., 1] * liked.clamp_min(-DEEPEST) / 10.0
 
 
-class RouteRule(nn.Module):
-    """What to add to a network's liking for each route, by the same rule for all of them.
-
-    The rest of the network has weights of its own for every route. So it learns route by route
-    what a claim is worth, and hardly learns what matters on all of them but seldom on the same
-    one twice: that it joins two pieces of the other side's track, or that the other side's likely
-    tickets would have to go a long way round. Here the trunk says how much each fact in a route's
-    row of the observation's `claims` counts in this position, and that holds for every route.
-    Self-play teaches it along with the rest (docs/WORKLOG.md, 2027-01-01).
-
-    It starts at zero, so a network that gains one plays on as it did until it learns.
-    """
-
-    def __init__(self, features: int, rows: list[int], payments: int) -> None:
-        super().__init__()
-        #: Where the routes' rows begin, how many there are, and how long each is.
-        self.start, self.count, self.width = rows
-        #: How many actions claim the same route: one for each card type it can be paid in.
-        self.payments = payments
-        self.counts = nn.Linear(features, self.width)
-        nn.init.zeros_(self.counts.weight)
-        nn.init.zeros_(self.counts.bias)
-
-    @property
-    def reads(self) -> int:
-        """Up to where it reads the observation."""
-        return self.start + self.count * self.width
-
-    def forward(self, h: torch.Tensor, obs: torch.Tensor) -> torch.Tensor:
-        """What it adds to each route, `[..., batch, routes]`: nothing to one that can't be
-        claimed any more, whose facts are all zero."""
-        rows = obs[:, self.start : self.reads].unflatten(1, (self.count, self.width))
-        return (rows @ self.counts(h)[..., None]).squeeze(-1)
-
-
 class MLPPolicy(nn.Module):
     """Observation -> ReLU MLP trunk -> masked policy logits, `V_win` and `V_margin`.
 
@@ -153,7 +118,7 @@ class MLPPolicy(nn.Module):
     (`guess`): another auxiliary head. Nothing that plays reads it.
 
     With `routes`, `RouteScorer`'s arguments, that has its say on every route, which goes to the
-    logits of all ways to pay for it. With `rule`, `RouteRule`'s, so does that.
+    logits of all ways to pay for it.
     """
 
     def __init__(
@@ -161,10 +126,8 @@ class MLPPolicy(nn.Module):
         obs_size: int,
         n_actions: int,
         hidden: list[int],
-        *,
         tickets: int = 0,
         routes: dict[str, Any] | None = None,
-        rule: dict[str, Any] | None = None,
     ) -> None:
         super().__init__()
         self.obs_size = obs_size
@@ -183,36 +146,15 @@ class MLPPolicy(nn.Module):
             nn.init.zeros_(self.tickets.weight)
             nn.init.zeros_(self.tickets.bias)
         self.routes = RouteScorer(**routes) if routes else None
-        self.rule = RouteRule(width, **rule) if rule else None
 
     @property
     def reads(self) -> int:
         """How much of the observation it needs, from the start."""
-        added = [part.reads for part in (self.routes, self.rule) if part is not None]
-        return max([self.obs_size, *added])
+        return self.obs_size if self.routes is None else self.routes.reads
 
     def features(self, obs: torch.Tensor) -> torch.Tensor:
         """The trunk's last layer: what every head reads."""
         return self.trunk(obs[:, : self.obs_size])
-
-    def liking(
-        self, h: torch.Tensor, obs: torch.Tensor, moves: torch.Tensor | None = None
-    ) -> torch.Tensor:
-        """The logits before the route scorer has had its say, with nothing masked: `[..., batch,
-        actions]`, or if there are only some `moves`, ascending, for those."""
-        head, rule = self.logits, self.rule
-        if moves is None:
-            logits = head(h)
-        else:
-            logits = functional.linear(h, head.weight[moves], head.bias[moves])
-        if rule is None:
-            return logits
-        added = rule(h, obs)
-        if moves is None:
-            added = added.repeat_interleave(rule.payments, -1)
-        else:
-            added = added[..., moves[moves < rule.count * rule.payments] // rule.payments]
-        return logits + functional.pad(added, (0, logits.shape[-1] - added.shape[-1]))
 
     def claims(
         self, obs: torch.Tensor, logits: torch.Tensor, moves: torch.Tensor | None = None
@@ -237,7 +179,7 @@ class MLPPolicy(nn.Module):
     def heads(
         self, h: torch.Tensor, obs: torch.Tensor, mask: torch.Tensor
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        logits = self.liking(h, obs).masked_fill(~mask, MASKED)
+        logits = self.logits(h).masked_fill(~mask, MASKED)
         if self.routes is not None:
             # The scorer learns from lessons alone. And the rest learns as if its opinion counted
             # once, though the scorer's second number makes it count for more: what that changes
@@ -250,7 +192,7 @@ class MLPPolicy(nn.Module):
         """What the route scorer adds to each move's logit, for it to learn from. The rest of the
         network, whose opinion it weighs, learns nothing by this."""
         with torch.no_grad():
-            logits = self.liking(self.features(obs), obs).masked_fill(~mask, MASKED)
+            logits = self.logits(self.features(obs)).masked_fill(~mask, MASKED)
         return self.claims(obs, logits)
 
     def guess(self, h: torch.Tensor) -> torch.Tensor:
@@ -303,15 +245,13 @@ def arch(
     obs_size: int,
     n_actions: int,
     hidden: list[int],
-    *,
     tickets: int = 0,
     routes: dict[str, Any] | None = None,
-    rule: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The self-description of an MLP, as checkpoints store it. A network without the additions
     is described as it was before there were any, so its content address stays the same."""
     kwargs: dict[str, Any] = {"obs_size": obs_size, "n_actions": n_actions, "hidden": list(hidden)}
-    additions = {"tickets": tickets, "routes": routes, "rule": rule}
+    additions = {"tickets": tickets, "routes": routes}
     return {"class": "mlp", "kwargs": kwargs | {k: v for k, v in additions.items() if v}}
 
 
@@ -324,10 +264,9 @@ def build(description: dict[str, Any]) -> MLPPolicy:
 
 
 def without_additions(description: dict[str, Any]) -> dict[str, Any]:
-    """An `arch` dict less the guess at tickets, the route scorer and the route rule: what two
-    networks share when one can start from the other."""
-    additions = ("tickets", "routes", "rule")
-    kwargs = {k: v for k, v in description["kwargs"].items() if k not in additions}
+    """An `arch` dict less the guess at tickets and the route scorer: what two networks share when
+    one can start from the other."""
+    kwargs = {k: v for k, v in description["kwargs"].items() if k not in ("tickets", "routes")}
     return {**description, "kwargs": kwargs}
 
 

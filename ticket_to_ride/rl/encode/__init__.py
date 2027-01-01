@@ -185,8 +185,8 @@ def ticket_fields(map_name: str) -> TicketFields:
 
 
 def before_claims(map_name: str) -> int:
-    """Where the observation's `claims` start. Only a route scorer or a route rule reads them, and
-    they take longer to work out than all the rest."""
+    """Where the observation's `claims` start. Only a route scorer reads them, and they take longer
+    to work out than all the rest."""
     return _block(map_name, "claims")[0]
 
 
@@ -199,18 +199,6 @@ def width(map_name: str, reads: int) -> int:
 
 
 @cache
-def rule_inputs(map_name: str) -> dict[str, Any]:
-    """Where a route rule (`nets.RouteRule`) finds what it reads, every route's row of `claims`,
-    and how many actions claim the same route."""
-    start, count, stride, _ = _block(map_name, "claims")
-    claims = np.flatnonzero(action_kinds(map_name) == KINDS.index("claim"))
-    payments = len(claims) // count
-    game = ttr_rust.Game(map_name, 2)
-    assert all(game.decode_action(int(a)).segment == a // payments for a in claims)
-    return {"rows": [start, count, stride], "payments": payments}
-
-
-@cache
 def route_inputs(map_name: str, trains: int) -> dict[str, Any]:
     """Where a route scorer (`nets.RouteScorer`) finds what it reads. It speaks once any side is
     down to this many `trains`.
@@ -219,11 +207,18 @@ def route_inputs(map_name: str, trains: int) -> dict[str, Any]:
     trains, score and number of tickets, and of each opponent what comes before the cards it is
     known to hold. Nothing that depends on the seat's own cards, so that what it says of a route
     does for every hand of cards (`guess.py`)."""
+    start, count, stride, _ = _block(map_name, "claims")
     clock, _, length, mine = _block(map_name, "clock")
     first, slots, each, fields = _block(map_name, "opponents")
     opponents = [first + slot * each for slot in range(slots)]
-    return rule_inputs(map_name) | {
+    claims = np.flatnonzero(action_kinds(map_name) == KINDS.index("claim"))
+    payments = len(claims) // count
+    game = ttr_rust.Game(map_name, 2)
+    assert all(game.decode_action(int(a)).segment == a // payments for a in claims)
+    return {
+        "rows": [start, count, stride],
         "table": [[clock, clock + length], *([o, o + fields["certain"]] for o in opponents)],
+        "payments": payments,
         "trains": {
             "mine": clock + mine["my_trains"],
             "theirs": [o + fields["trains"] for o in opponents],
