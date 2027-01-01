@@ -136,9 +136,9 @@ every car space of every track -- comes from `tools/gen_layout.py`, so the clien
 The lobby starts games against any bot or between two; the game screen shows what the bots'
 observation holds (the opponent's known cards, the discards, what you cannot account for,
 your tickets' remaining cost); spectating adds each decision's reasoning; and the review
-scrubs a finished game with everything revealed and every bot decision broken down by term
-(`#/review/{id}?at=N` links a move). Development builds also serve a board gallery at
-`#/dev`.
+scrubs a finished game with everything revealed, every bot decision broken down by term, and
+what a bot that looks ahead took the other side's tickets to be (`#/review/{id}?at=N` links a
+move). Development builds also serve a board gallery at `#/dev`.
 
 `ticket_to_ride.engine` re-exports the extension, so Python code never names it:
 

@@ -1386,6 +1386,17 @@
             }
           ]
         },
+        "guess": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TicketGuess"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null unless a bot moved that guesses tickets."
+        },
         "think_ms": {
           "type": "integer"
         }
@@ -1394,6 +1405,7 @@
         "entry",
         "view",
         "explanation",
+        "guess",
         "think_ms"
       ],
       "title": "ReviewPly",
@@ -1739,6 +1751,41 @@
         "points"
       ],
       "title": "Ticket",
+      "type": "object"
+    },
+    "TicketGuess": {
+      "additionalProperties": false,
+      "description": "What a bot took the other side's tickets to be as it chose a move, worked out again from\nthe moves. It rules out the tickets the bot holds itself, and so gives them away: only a\nreview carries one, never a game that is still being played.",
+      "properties": {
+        "chances": {
+          "anyOf": [
+            {
+              "items": {
+                "type": "number"
+              },
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Per ticket, how likely the other side is to hold it. null when the bot had no guess: the other side had not chosen yet, or held too many tickets."
+        },
+        "used": {
+          "description": "Whether the bot was looking ahead by now, which is all it guesses for.",
+          "type": "boolean"
+        },
+        "from_trains": {
+          "description": "It looks ahead once a seat is down to this many train pieces.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chances",
+        "used",
+        "from_trains"
+      ],
+      "title": "TicketGuess",
       "type": "object"
     },
     "TicketProgress": {

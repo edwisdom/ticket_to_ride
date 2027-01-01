@@ -1,53 +1,61 @@
 <!--
-  Tickets a seat holds, each with its small map: which two cities belong together, and how far apart
-  they are, at a glance. Where the list takes its height from the big map, a line each instead.
+  Tickets, each with its small map: which two cities belong together, and how far apart they are, at
+  a glance. Where the list takes its height from the big map, a line each instead.
   Pointing at one -- with the mouse, the keyboard or a tap -- asks the board to point out its two
   cities.
 -->
 <script lang="ts">
-  import type { TicketProgress } from '../api/protocol';
   import type { BoardModel } from '../board/layout';
   import TicketMap from '../cards/TicketMap.svelte';
+  import type { TicketRow } from './tickets';
 
   interface Props {
     model: BoardModel;
-    tickets: TicketProgress[];
-    /** The game is over: what is not connected has failed. */
-    over?: boolean;
+    rows: TicketRow[];
     /** A line each, without the maps. */
     lines?: boolean;
     onpoint?: (cities: [string, string] | null) => void;
   }
-  let { model, tickets, over = false, lines = false, onpoint }: Props = $props();
+  let { model, rows, lines = false, onpoint }: Props = $props();
 
+  let pointed: number | null = null;
   /** The ticket with the focus stays pointed out when the mouse has moved on: a click or a tap
    * holds it. */
-  let held: [string, string] | null = null;
+  let held: number | null = null;
 
-  function state(t: TicketProgress): string {
-    if (t.connected) return '✓ done';
-    if (over) return '✗ failed';
-    return t.remaining === null ? '✗ cut off' : `${t.remaining} to go`;
+  function point(ticket: number | null) {
+    pointed = ticket;
+    const t = ticket === null ? undefined : model.tickets[ticket];
+    onpoint?.(t ? [t.a, t.b] : null);
+  }
+  /** Lets go of a ticket that is taken off the list while it is pointed out: no event says so. */
+  function release(_: HTMLElement, ticket: number) {
+    return {
+      destroy() {
+        if (held === ticket) held = null;
+        if (pointed === ticket) point(held);
+      },
+    };
   }
 </script>
 
 <ul class:lines>
-  {#each tickets as t (t.ticket)}
-    {@const ticket = model.tickets[t.ticket]}
+  {#each rows as row (row.ticket)}
+    {@const ticket = model.tickets[row.ticket]}
     {#if ticket}
       <li>
         <button
-          class:done={t.connected}
-          class:lost={!t.connected && (over || t.remaining === null)}
-          aria-label="{ticket.a} to {ticket.b}, {ticket.points} points, {state(t)}"
-          onmouseenter={() => onpoint?.([ticket.a, ticket.b])}
-          onmouseleave={() => onpoint?.(held)}
-          onfocus={() => onpoint?.((held = [ticket.a, ticket.b]))}
-          onblur={() => onpoint?.((held = null))}
+          class={row.tone}
+          aria-label="{ticket.a} to {ticket.b}, {ticket.points} points, {row.note}"
+          use:release={row.ticket}
+          onmouseenter={() => point(row.ticket)}
+          onmouseleave={() => point(held)}
+          onfocus={() => point((held = row.ticket))}
+          onblur={() => point((held = null))}
           onclick={(e) => e.currentTarget.focus()}
         >
           {#if !lines}<TicketMap layout={model.layout} a={ticket.a} b={ticket.b} width={70} />{/if}
-          <span class="worth"><b>{ticket.points}</b><span class="state">{state(t)}</span></span>
+          <span class="worth"><b>{ticket.points}</b><span class="note">{row.note}</span></span>
           <span class="names"><span>{ticket.a}</span> <span>{ticket.b}</span></span>
         </button>
       </li>
@@ -116,15 +124,15 @@
   .names span {
     display: block;
   }
-  .state {
+  .note {
     color: var(--ink-soft);
     font-variant-numeric: lining-nums;
   }
-  .done .state {
+  .good .note {
     color: var(--good);
     font-weight: 700;
   }
-  .lost .state {
+  .bad .note {
     color: var(--bad);
     font-weight: 700;
   }
@@ -135,7 +143,7 @@
     border-top: 1px dotted var(--paper-line);
   }
   .lines button {
-    grid-template: 'points names state' / auto minmax(0, 1fr) auto;
+    grid-template: 'points names note' / auto minmax(0, 1fr) auto;
     place-content: normal;
     align-items: baseline;
     padding: 2px 4px;
@@ -145,8 +153,8 @@
   .lines .worth {
     display: contents;
   }
-  .lines .state {
-    grid-area: state;
+  .lines .note {
+    grid-area: note;
   }
   .lines .names span {
     display: inline;

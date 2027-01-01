@@ -388,6 +388,10 @@ export interface ReviewPly {
   entry: LogEntry;
   view: View;
   explanation: Explanation | null;
+  /**
+   * null unless a bot moved that guesses tickets.
+   */
+  guess: TicketGuess | null;
   think_ms: number;
 }
 export interface LogEntry {
@@ -488,6 +492,25 @@ export interface Candidate {
    * Inputs behind the terms, each in its own unit.
    */
   facts: Term[];
+}
+/**
+ * What a bot took the other side's tickets to be as it chose a move, worked out again from
+ * the moves. It rules out the tickets the bot holds itself, and so gives them away: only a
+ * review carries one, never a game that is still being played.
+ */
+export interface TicketGuess {
+  /**
+   * Per ticket, how likely the other side is to hold it. null when the bot had no guess: the other side had not chosen yet, or held too many tickets.
+   */
+  chances: number[] | null;
+  /**
+   * Whether the bot was looking ahead by now, which is all it guesses for.
+   */
+  used: boolean;
+  /**
+   * It looks ahead once a seat is down to this many train pieces.
+   */
+  from_trains: number;
 }
 export interface Score {
   seat: number;

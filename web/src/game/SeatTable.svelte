@@ -10,6 +10,7 @@
   import CardChips from '../cards/CardChips.svelte';
   import Points from './Points.svelte';
   import TicketList from './TicketList.svelte';
+  import { progress } from './tickets';
 
   interface Props {
     model: BoardModel;
@@ -66,7 +67,7 @@
                 {#if n || s.hand}<CardChips kinds={model.cardKinds} counts={seen} />{/if}
                 {#if !s.hand}<span class="muted">{n ? '+ ' : ''}{s.hand_size - n} unseen</span>{/if}
               </p>
-              {#if s.tickets}<TicketList {model} tickets={s.tickets} over {onpoint} />{/if}
+              {#if s.tickets}<TicketList {model} rows={progress(s.tickets, true)} {onpoint} />{/if}
             </td>
           </tr>
         {/if}

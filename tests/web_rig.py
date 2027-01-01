@@ -94,9 +94,11 @@ def play_out(
     rng: random.Random,
     *,
     stop_after: int | None = None,
+    more_tickets: bool = True,
 ) -> Played:
     """Play the person's seat with uniformly random legal moves until the game ends, or
-    until `stop_after` moves have been acknowledged -- then hang up mid-game."""
+    until `stop_after` moves have been acknowledged -- then hang up mid-game. Without
+    `more_tickets` it never draws any after the opening, unless it has to."""
     played = Played()
     with client.websocket_connect(f"/ws/games/{game_id}") as ws:
 
@@ -113,6 +115,8 @@ def play_out(
             if legal:
                 if stop_after is not None and played.acts == stop_after:
                     break
+                if not more_tickets:
+                    legal = [move for move in legal if move["kind"] != "draw_tickets"] or legal
                 ws.send_json({"type": "act", "ply": ply, "action": rng.choice(legal)["id"]})
                 legal = []
                 played.acts += 1

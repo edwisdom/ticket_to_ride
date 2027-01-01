@@ -9,6 +9,7 @@
   import CardChips from '../cards/CardChips.svelte';
   import Points from './Points.svelte';
   import TicketList from './TicketList.svelte';
+  import { progress } from './tickets';
 
   interface Props {
     model: BoardModel;
@@ -55,7 +56,7 @@
       <div class="line"><span class="what">Hand</span><CardChips kinds={model.cardKinds} counts={seat.hand} /></div>
     {/if}
     {#if seat.tickets}
-      <div class="tickets"><TicketList {model} tickets={seat.tickets} {lines} onpoint={onhoverticket} /></div>
+      <div class="tickets"><TicketList {model} rows={progress(seat.tickets)} {lines} onpoint={onhoverticket} /></div>
     {/if}
   </div>
 </section>

@@ -129,6 +129,12 @@ decisions and requiring the recorded answer. A bot whose code changed mid-game f
 `review` replays it with everything revealed: an omniscient view after every move and each
 bot decision explained.
 
+A bot that guesses at the other side's tickets also has a `guess` at each of its moves: how
+likely it took each ticket to be held, and whether it was using that yet. It is the guess the
+bot played by, worked out again from the saved moves like its reasons. It rules out the
+tickets the bot holds itself, so a player could read those from it: only a review has one, and
+no other message has a field for it.
+
 ## Ratings
 
 Rated finished games join the arena's games (`--results-db`, default `runs/results.db`) in

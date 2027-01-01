@@ -30,7 +30,7 @@ from dataclasses import dataclass
 import anyio.to_thread
 import ttr_rust
 
-from ticket_to_ride.agents.registry import AgentSpec, Bot, parse_spec
+from ticket_to_ride.agents.registry import AgentSpec, Bot, GuessesTickets, parse_spec
 from ticket_to_ride.ui.web import protocol as p
 from ticket_to_ride.ui.web import views
 from ticket_to_ride.ui.web.store import (
@@ -545,9 +545,13 @@ class GameService:
         plies = []
         for record in self.store.actions(row.game_id):
             seat = seats[state.current_player()]
-            explanation = None
+            explanation = guess = None
             if seat.bot is not None and seat.spec is not None:
-                explained = seat.bot.explain(state, TOP_K)
+                if isinstance(seat.bot, GuessesTickets):
+                    explained, guessed = seat.bot.explain_with_guess(state, TOP_K)
+                    guess = views.ticket_guess(guessed)
+                else:
+                    explained = seat.bot.explain(state, TOP_K)
                 if explained.chosen != record.action:
                     raise _mismatch(row, record.ply, f"{seat.player.name} now plays differently")
                 explanation = views.explanation(game, state, explained, seat.spec.text)
@@ -558,6 +562,7 @@ class GameService:
                     entry=views.entry(game, before, record.action, state, viewer=None, names=names),
                     view=views.view(state, None),
                     explanation=explanation,
+                    guess=guess,
                     think_ms=record.think_ms,
                 )
             )

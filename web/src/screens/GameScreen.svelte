@@ -22,6 +22,7 @@
   import { GameSession, SPEEDS, type Speed } from '../game/session.svelte';
   import TicketList from '../game/TicketList.svelte';
   import TicketOffer from '../game/TicketOffer.svelte';
+  import { progress } from '../game/tickets';
   import { yourTurn } from '../game/turn';
   import { href } from '../router';
 
@@ -205,7 +206,7 @@
                 {/each}
                 {#if !mine.hand?.some((n) => n > 0)}<span class="muted">No cards yet.</span>{/if}
               </div>
-              <TicketList {model} tickets={mine.tickets ?? []} over={session.over !== null} onpoint={(c) => (pointing = c)} />
+              <TicketList {model} rows={progress(mine.tickets ?? [], session.over !== null)} onpoint={(c) => (pointing = c)} />
             </section>
           {/if}
           <section class="panel log" aria-label="Log"><GameLog log={session.log} /></section>

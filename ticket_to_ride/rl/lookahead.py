@@ -37,6 +37,7 @@ import ttr_rust
 
 from ticket_to_ride.rl import agent
 from ticket_to_ride.rl.agent import Candidate, Explanation, GreedyPolicy, LearnedAgent
+from ticket_to_ride.rl.encode import ticket_fields
 from ticket_to_ride.rl.guess import Guess, Settings
 
 #: Late positions in the behaviour probe, one from each game from `agent.PROBE_SEED_ROOT` on.
@@ -80,6 +81,22 @@ class Look:
     win: np.ndarray = field(default_factory=lambda: np.empty((0, 0)))
     #: Per move and redeal: the final score difference.
     margin: np.ndarray = field(default_factory=lambda: np.empty((0, 0)))
+    #: What the other side's tickets were drawn from: `Guess`'s hands, and how likely each is.
+    #: `None` when they were dealt evenly, or it did not look.
+    guess: tuple[np.ndarray, np.ndarray] | None = None
+
+
+@dataclass(frozen=True)
+class TicketGuess:
+    """What it took the other side's tickets to be at one decision (`registry.TicketGuess`)."""
+
+    #: Per ticket, how likely the other side is to hold it. `None` where it has no guess: the other
+    #: side has not chosen yet, or holds too many tickets to list its hands.
+    chances: list[float] | None
+    #: Whether it looks ahead by now, which is all it needs a guess for.
+    used: bool
+    #: How many trains either side has left, at most, when it does.
+    from_trains: int
 
 
 class LookAheadAgent(LearnedAgent):
@@ -118,7 +135,27 @@ class LookAheadAgent(LearnedAgent):
     def explain(self, state: ttr_rust.State, top_k: int = 8) -> Explanation:
         """The network's own explanation until it looks; then each move's win rate, the one
         played first."""
+        return self._explain(state, self.look(state, self.game_id), top_k)
+
+    def explain_with_guess(
+        self, state: ttr_rust.State, top_k: int = 8
+    ) -> tuple[Explanation, TicketGuess]:
+        """The same, and what it took the other side's tickets to be: the guess its look dealt by
+        or, when it did not look, the one it would have. That rules out the tickets it holds
+        itself, so it is for reviews, never for a game that is still being played."""
         look = self.look(state, self.game_id)
+        guessed = look.guess if look.moves else self._guess(state, self.game_id)
+        chances = None
+        if guessed is not None:
+            hands, p = guessed
+            tickets = np.arange(ticket_fields(self.contract.map_name).count)
+            chances = (p @ (hands[:, None] >> tickets & 1)).tolist()
+        trains = self.rule.trains
+        guess = TicketGuess(chances, used=min(state.trains) <= trains, from_trains=trains)
+        return self._explain(state, look, top_k), guess
+
+    def _explain(self, state: ttr_rust.State, look: Look, top_k: int) -> Explanation:
+        """`explain`, of a look already made."""
         if not look.moves:
             return super().explain(state, top_k)
         alone = super().explain(state, self.contract.n_actions)
@@ -154,7 +191,8 @@ class LookAheadAgent(LearnedAgent):
         if len(moves) == 1:
             return Look(own, own)
 
-        odds = self._odds(state, game_id)
+        guess = self._guess(state, game_id)
+        odds = _odds(guess)
         rng = _stream(state, game_id, "look-ahead")
         if len(moves) > self.rule.finalists + 1:
             worth = self._worth(*self._play_out(state, moves, self.rule.screen, rng, odds))
@@ -165,7 +203,7 @@ class LookAheadAgent(LearnedAgent):
         win, margin = self._play_out(state, moves, self.rule.deals, rng, odds)
         best = int(self._worth(win, margin).argmax())
         clear = self._is_clear(win[best] - win[moves.index(own)])
-        return Look(moves[best] if clear else own, own, moves, win, margin)
+        return Look(moves[best] if clear else own, own, moves, win, margin, guess)
 
     def _moves(self, state: ttr_rust.State, logits: np.ndarray) -> list[int]:
         """Every legal move, each route with the one payment the network likes best."""
@@ -177,11 +215,10 @@ class LookAheadAgent(LearnedAgent):
                 best[key] = action
         return list(best.values())
 
-    def _odds(self, state: ttr_rust.State, game_id: int) -> ttr_rust.Odds | None:
+    def _guess(self, state: ttr_rust.State, game_id: int) -> tuple[np.ndarray, np.ndarray] | None:
         """How likely each hand of tickets is to be the other side's; `None` to deal evenly."""
         record = self.game.record(state, state.current_player())
-        guessed = self.guess(record, _stream(state, game_id, "ticket-guess"))
-        return None if guessed is None else ttr_rust.Odds(*guessed)
+        return self.guess(record, _stream(state, game_id, "ticket-guess"))
 
     def _play_out(
         self,
@@ -225,6 +262,11 @@ class LookAheadAgent(LearnedAgent):
         return bool(mean >= self.rule.min_gain and mean > self.rule.min_errors * error)
 
 
+def _odds(guess: tuple[np.ndarray, np.ndarray] | None) -> ttr_rust.Odds | None:
+    """A guess as a redeal takes it."""
+    return None if guess is None else ttr_rust.Odds(*guess)
+
+
 def _stream(state: ttr_rust.State, game_id: int, purpose: str) -> ttr_rust.Rng:
     """A stream for one decision: a seat decides once per turn and phase."""
     seat = state.current_player()
@@ -253,7 +295,9 @@ def fingerprint(path: str | Path) -> tuple[str, str, str]:
             seeds.append(seed)
     redeals = [
         state.resample_from_infoset(
-            state.current_player(), _stream(state, seed, "look-ahead"), bot._odds(state, seed)
+            state.current_player(),
+            _stream(state, seed, "look-ahead"),
+            _odds(bot._guess(state, seed)),
         ).position_hash()
         for state, seed in zip(states, seeds, strict=True)
     ]
