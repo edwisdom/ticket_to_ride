@@ -132,7 +132,14 @@ class TrainConfig:
     #: Weight of the `V_margin` auxiliary loss (PLAN.md §6.3), relative to the policy loss.
     margin_coef: float = 0.3
     margin_scale: float = 40.0
+    #: How far what follows a decision counts in judging it: 0 asks only what the values say
+    #: right after it, 1 only how the game ended.
     gae_lambda: float = 0.95
+    #: The same for the policy alone; what the values learn stays with `gae_lambda`. Lower means
+    #: less luck in the judgement and more trust in the values. It also makes the bonus for
+    #: variety count for less, so raise `entropy` with it (docs/WORKLOG.md, 2027-01-01).
+    #: -1: as `gae_lambda`.
+    policy_lambda: float = -1.0
     max_grad_norm: float = 1.0
     #: Hidden layers of the value that also sees the opponent's cards and tickets
     #: (`nets.Critic`), its own learning rate, and how many steps it learns alone before the
@@ -855,6 +862,8 @@ class Learner:
     def _batch(self, rollout: Rollout) -> tuple[Batch, dict[str, float]]:
         """The learner's decisions with their advantages and targets, on the device."""
         adv, ret, _, mret = advantages(rollout, self.cfg.gae_lambda)
+        if self.cfg.policy_lambda >= 0:
+            adv = advantages(rollout, self.cfg.policy_lambda)[0]
         valid = np.flatnonzero(rollout.valid.reshape(-1))
         values = rollout.value.cpu().numpy().reshape(-1)[valid]
         vmargins = rollout.vmargin.cpu().numpy().reshape(-1)[valid]

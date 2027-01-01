@@ -19,7 +19,14 @@ torch = pytest.importorskip("torch")
 from ticket_to_ride.rl import checkpoint, nets  # noqa: E402 -- after the torch skip
 from ticket_to_ride.rl.agent import LearnedAgent  # noqa: E402
 from ticket_to_ride.rl.encode import OPENING_HANDS, hidden_tickets  # noqa: E402
-from ticket_to_ride.rl.ppo import Learner, Rollout, TrainConfig, Trainer, train  # noqa: E402
+from ticket_to_ride.rl.ppo import (  # noqa: E402
+    Learner,
+    Rollout,
+    TrainConfig,
+    Trainer,
+    advantages,
+    train,
+)
 from ticket_to_ride.tracking import Run, read_metrics  # noqa: E402
 
 
@@ -391,6 +398,24 @@ def test_a_larger_bonus_for_variety_acts_only_where_tickets_are_chosen(tmp_path:
     others = [a for a in range(GAME.num_distinct_actions) if a not in keeps]
     torch.testing.assert_close(grads[0][others], grads[1][others])
     assert (grads[0][keeps] - grads[1][keeps]).abs().max() > 1e-4
+
+
+def test_the_policy_can_be_judged_by_another_lambda_than_the_values(tmp_path: Path) -> None:
+    """`policy_lambda` changes what the policy learns from, and nothing that the values learn."""
+    t = self_play(tmp_path, n_envs=32, horizon=32, ticket_shaping=0.03)
+    t.collector.collect(t.net, t.rollout)
+    batches = {}
+    for lam in (-1.0, 0.0, 0.5):
+        t.learner.cfg = replace(t.cfg, policy_lambda=lam)
+        batches[lam], _ = t.learner._batch(t.rollout)
+    plain = batches[-1.0]
+    for lam, batch in batches.items():
+        judged = advantages(t.rollout, t.cfg.gae_lambda if lam < 0 else lam)[0][t.rollout.valid]
+        a = torch.from_numpy(judged)
+        torch.testing.assert_close(batch.adv, (a - a.mean()) / (a.std() + 1e-8))
+        torch.testing.assert_close(batch.ret, plain.ret)
+        torch.testing.assert_close(batch.mret, plain.mret)
+        assert lam < 0 or (batch.adv - plain.adv).abs().max() > 0.1
 
 
 # -- the guess at the other side's tickets ---------------------------------------------------
