@@ -5,6 +5,118 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2027-01-01 — The next night's recipe passes its trial, and a rule that all routes share doesn't pay yet
+
+The new way of learning that the entry below proposes was tried against the old one. It is a little stronger for the
+same time, also against DeepTTR, so the next night should use it. `night/start.py` starts that night with one command. A
+match showed that a better network is worth at least as much in the full agent as it is alone. The small rule that all
+routes share was measured: self-play knows which way to push it, but a step that way wins next to nothing. Scripts and
+results are in `runs/2027-01-01-what-next/` of the worktree `strongest-bot-13a6ed` (not in git).
+
+### The trial
+
+`policy_lambda` is new: the policy can judge its moves by less of what follows, while the values learn as before. Every
+run started from the third night's checkpoint at 0.83 billion decisions, with the rest of that night's schedule squeezed
+into 35 minutes, on an otherwise idle laptop. "One pass" means that a batch of games is learned from once, not twice.
+The marks for passing were written down first. The first two recipes ended within 1 in 100 of each other, so both ran
+again with another seed.
+
+| | decisions | wins in 100 against the start | against the old recipe's two runs | alone against DeepTTR's large network | of the third night's road |
+| --- | --- | --- | --- | --- | --- |
+| the third night's recipe | 165 million | 51.3 | | 40.8 | 42% |
+| the same, another seed | 164 million | 51.2 | | 37.5 | 42% |
+| one pass, lambda 0.9 | 268 million | 51.4 | 50.5 and 50.6 | 41.9 | 45% |
+| the same, another seed | 269 million | 51.5 | 50.4 and 50.5 | 43.2 | 49% |
+| one pass, lambda 0.8 | 271 million | 51.2 | 50.4 | 42.5 | 51% |
+
+Margins: ± 0.4 between our own networks (40,000 games a pair), ± 3 against DeepTTR (1,000 games each on the same deals,
+where the start won 38.9), ± 1 on the road.
+
+- **One pass with lambda 0.9 passes.** It is ahead in all four pairs, by 0.5 in 100. Its mark was to be no more than 0.5
+  behind. Two runs of the same recipe differ by 0.2 and 0.3.
+- **It doesn't only beat its own kind.** With both runs of each recipe together, it wins 42.6 ± 2.4 in 100 against
+  DeepTTR and the old recipe 39.1 ± 2.3: 3.4 ± 2.5 more.
+- **It makes 1.6 times as many decisions,** 128,000 a second instead of 78,000. Its values foresee the results as well as
+  before: explained variance 0.788 and 0.791 at the end, against 0.781 and 0.782.
+- **It gets further along the third night's road.** That night went on from the same checkpoint for seven hours and won
+  56.0 ± 0.4 in 100 against it in the end. `trials/road.py` asks how much of that change in play a run made in its 35
+  minutes. I thought of this after the first matches, so it supports the choice but didn't make it. Play changes sooner
+  than strength: in games, all runs gained only 1.2 to 1.5 of those 6.
+- **Lambda 0.8 had to be 1 in 100 ahead of 0.9 and wasn't** (49.8 ± 0.4 against it). It got furthest along the road, but
+  with one seed only. It can wait for another trial.
+
+What nine hours of it bring, 35 minutes can't say.
+
+### Starting the night
+
+`.venv/bin/python runs/2027-01-01-what-next/night/start.py once-0.9 until=07:00`, from that worktree, trains from the
+third night's `learner` weights. The random hands are kept, and 2,048 games are played as a check every 100 million
+decisions. It watches the first minute and prints the speed and how to look at it or stop it. `keeper.py` outlives the
+app, goes on from the last checkpoint if training dies or hangs, and stops it at the given time. `look.py` shows the
+night beside the third one at the same point, with four alarms.
+
+It was tried for eight minutes: 127,000 decisions a second, explained variance 0.785 to 0.794. Training was killed once
+on purpose and went on by itself, and everything had stopped before the given time.
+
+### A better network is worth as much in the full agent
+
+The full agent is the network plus look-ahead from 30 trains on. How much of a network's gain is left in it? Three
+versions played DeepTTR's large network on the same 1,000 deals, each from both sides.
+
+| 2,000 games each | wins in 100 | behind today's agent |
+| --- | --- | --- |
+| today's agent: the third night's network throughout | 66.4 ± 2.0 | |
+| the second night's network for its own moves, the third's in the playouts | 60.0 ± 2.1 | 6.4 ± 2.7 |
+| the second night's network throughout | 58.1 ± 2.1 | 8.3 ± 2.7 |
+
+- **Nothing gets lost.** When both play alone, the third night's network wins 4.5 ± 3.9 more in 100 against DeepTTR than
+  the second's. In the full agent it wins 8.3 ± 2.7 more. So training still makes the full agent stronger.
+- **About three quarters come from the agent's own moves.** Better playouts add 1.9 ± 2.3.
+
+### A rule that all routes share doesn't pay yet
+
+Our network has weights of its own for each of the 100 routes, so it learns route by route what a claim is worth. The
+rule proposed below would stand beside it and be the same for all routes. It reads exact facts about a route, such as
+its points, what it saves on our tickets and how far it sends the other side round. Our network says how much each fact
+counts right now.
+
+Is there anything left for self-play to teach it? Like the signal in the entry below, this was measured on 11.7 million
+decisions, and nothing learned from them (`rule_push.py`). How far an update gets for the same luck, where our network's
+own weights are 1:
+
+| | a third of the way, lambda 0.9 | at the end, lambda 0.9 | at the end, lambda 0.8 |
+| --- | --- | --- | --- |
+| the rule on the facts themselves | 2.0 ± 0.4 | 5.0 ± 2.0 | 3.1 ± 0.6 |
+| on 32 numbers made from them | 1.8 ± 0.4 | 4.7 ± 1.7 | 2.9 ± 0.6 |
+| on 32 numbers made from another route's facts | 0.6 ± 0.1 | 1.2 ± 0.7 | 0.8 ± 0.2 |
+| on 32 numbers without any facts | 0.6 ± 0.1 | 1.2 ± 0.5 | 1.0 ± 0.2 |
+
+- **So self-play knows which way to push it, and that is towards blocking.** The strongest push is for routes that join
+  two pieces of the other side's track and for those that send its likely tickets the long way round.
+- **But the first step that way is worth next to nothing.** `rule_step.py` gives the third night's network the rule with
+  one step along the measured push and lets it play, without any training. The best length wins 50.6 ± 0.4 in 100 against
+  the network without it, twice that length 50.3 and five times 47.0. Two single batches' luck, as steps of twice that
+  length, win 50.0 and 48.6 ± 0.5.
+- **It would cost a fifth of a night's decisions:** 1.9 µs on top of 7.7 for each (`rule_time.py`).
+- By the mark set before measuring it was worth a trial, because that mark only asked how steep the hill is. How high it
+  is, a played step shows, and that takes two minutes. Next time that comes first.
+- It was built, reviewed and taken out again (`da699a9`, `c181d02`, out with `00a9925`), because code that nobody trains
+  only costs. Lessons had taught a similar scorer the same blocking: it won 57.6 ± 1.2% against the network without it,
+  but only +1.0 ± 6.2 in 100 against DeepTTR's large network.
+
+Two things to know for a later try. A weight's usual push must be measured without the bonus for variety at full weight,
+or that bonus drowns it. The first two measurements got that wrong; the table is from new ones. And the chip adds up
+this rule correctly, also out of 2.7 GB of stored observations (`chipcheck/`).
+
+### Checks
+
+All Python tests, `ruff` and `ty` pass. The test of `policy_lambda` checks that the policy's judgement changes, that the
+values learn exactly as before, and that the setting left alone changes nothing. Row 4's match was counted again from
+its game files. A sub-agent reviewed the code of both settings, and another tried to refute the measurement of the rule:
+it found the mistake with the bonus and proposed to play the step.
+
+---
+
 ## 2027-01-01 — The bolder look doesn't pass, and what a batch of training teaches
 
 The match that was to decide about `lookahead.BOLD` is played: the rule stays off. While it ran, two questions were
