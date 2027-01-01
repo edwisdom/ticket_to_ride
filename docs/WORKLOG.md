@@ -19,7 +19,8 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 - **The files** are in `runs/ladder` of the main checkout; worktrees find them there.
 - **The scripted bots on it:** H6 1706, H4 1678, H5 1670, H3 1630, H2 1441, the October rusher 1456. Rated by each network
   on its own they move by about 100 to 180 points. H1 and H0 win too rarely to rate.
-- The full agents' 2261 and 2317 come from DeepTTR's matches only.
+- **Agents that look ahead** are rated from DeepTTR's matches only: 2261 and 2317. On the ladder the third night's full
+  agent gets about 2490 (432 games), because its guess reads our own networks best.
 
 The scripts of the first fit are in `runs/2027-01-01-ratings` of the worktree `eager-driscoll-1a583f` (not in git).
 

@@ -10,6 +10,9 @@ against each other and DeepTTR, with DeepTTR's large network (not looking ahead)
 agent plays them all on the same decks, both seatings, and only its own rating is fitted, so
 no newcomer moves the scale. It is not the panel's scale: compare the two never.
 
+An agent that looks ahead rates too high here: it guesses tickets best against networks like
+its own. Rate those from matches against DeepTTR (docs/WORKLOG.md, 2027-01-01).
+
 A scripted bot can be rated too. Its number says how it does against our networks, not
 against other bots.
 """

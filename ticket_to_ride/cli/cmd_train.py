@@ -85,7 +85,11 @@ def rate_command(
         int, typer.Option("--seed-root", help="Block seeds are seed-root + i.")
     ] = 2_000_000_000,
 ) -> None:
-    """Rate an agent on the main scale: two players, USA, against a fixed ladder of networks."""
+    """Rate an agent on the main scale: two players, USA, against a fixed ladder of networks.
+
+    Meant for networks playing alone. look:<checkpoint> comes out too high: its guess at the
+    tickets reads our own networks best.
+    """
     from ticket_to_ride.eval import ladder  # noqa: PLC0415
 
     networks = ladder.load(ladder.folder())

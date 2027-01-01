@@ -194,7 +194,9 @@ predictions were 30 points off. *What we chose:* six of our networks with fixed 
 first night, fitted together with DeepTTR, whose large network is set to 2200. Predicted win rates then miss the real
 ones by 1.6 points on average. The nights come out at 2036, 2112 and 2155. *Cost:* a new scale, not comparable with any
 older number here. Bots can be placed on it (H6 1706, H3 1630), but that only says how they do against our networks: H6
-beats H3 88% of the time, and the scale says 61%.
+beats H3 88% of the time, and the scale says 61%. The agents that look ahead don't fit one number either. The champion is
+2317 by its games against DeepTTR and about 2490 by 432 games against our own networks, whose tickets it guesses best. We
+quote the lower one.
 
 **Play every game in both engines at once** (Dec 31). To play DeepTTR, both programs get the same deal, each
 reads the game from its own engine, and every card, legal move and score is compared as they go. *Cost:* a

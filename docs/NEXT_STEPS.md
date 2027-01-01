@@ -45,7 +45,9 @@ replaces the one from the scripted bots, which couldn't tell our three nights ap
 | DeepTTR's small network | 2141 | not rated |
 | H6, our best scripted bot | 1706 | |
 
-`uv run ttr rate ppo:<network>` gives the number for a new one.
+`uv run ttr rate ppo:<network>` gives the number for a new network. The agents that look ahead are rated by their matches
+against DeepTTR only. Against our own networks the champion would come out near 2490, because it guesses their tickets
+best.
 
 | Average per game | Our new network | DeepTTR | You, against H6 |
 |---|---|---|---|
