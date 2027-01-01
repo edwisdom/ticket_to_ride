@@ -5,6 +5,60 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2027-01-01 — A third night, with hands the network would not pick
+
+DeepTTR's network beats ours because it takes bigger tickets and finishes them
+([lab_notebook.md](lab_notebook.md), "The rival that plays its tickets"). Ours has only ever met itself, with two cheap
+tickets on nearly every side. Training now has two additions, both off by default.
+
+*The third night is still running; its results come here when it stops at 9:00.*
+
+### What training can do now (`rl/ppo.py`)
+
+- **`random_opening_keeps`: hands the network would not pick.** With this probability, seat by seat, the environment
+  picks which opening tickets are kept, every legal choice alike. As with `forced_ticket_draws`, the pick is not
+  trained on as the network's own choice. How it plays the hand is.
+- **`ticket_entropy`: trying out other hands.** It multiplies the bonus for variety, but only where tickets are kept:
+  at the opening and after a draw.
+- **`guess_coef`: a guess at the other side's tickets.** The policy network gets one more output, which says for each
+  ticket how likely the other side is to hold it. It learns from the tickets really held. Nothing uses it in play yet.
+  Networks from before load, play and are addressed exactly as they were.
+- **`--init` takes over the critic too**, if the checkpoint has one. The second night's critic explains 0.81 of the
+  variance in results from the first update on, so the policy waits for it 2 million steps instead of 10.
+
+The log has the share of each kind of opening hand (`policy/opening_p_*`), and how hands that were picked for the
+network do (`games/picked_two/*`, `games/picked_three/*`).
+
+### Three trials of ten minutes
+
+Each starts from the second night's network. They were there to catch damage, not to pick a winner.
+
+| | start | guess only | hands only | both |
+| --- | --- | --- | --- | --- |
+| wins against the start, averaged weights, 6,000 games | 50% | 50.2% ± 1.1% | 48.0% ± 1.1% | 47.9% ± 1.1% |
+| the same with the learner's own weights, 2,000 games | 50% | 44.0% ± 1.9% | 45.0% ± 1.9% | 44.3% ± 2.0% |
+| tickets finished with hands picked at random, own weights | 63% | 62% | 64% | 64% |
+| tickets finished when it must keep all three, own weights | 56% | 53% | 57% | 57% |
+| opens with three tickets, by its own choice | 1.6% | 1.8% | 1.4% | 7.7% |
+| steps a second | | 79,000 | 79,000 | 76,500 |
+
+- **No damage beyond the usual dip.** Going back to a high learning rate and more variety costs the learner's own
+  weights a few points at first. It did on the second night too: 46.7% against its own start after 74 million steps.
+  The bigger hands also cost the averaged weights two points.
+- **The network does not choose big hands just because it practises them.** With hands only, its share of openings
+  with three tickets fell a little. So "both" also had `ticket_entropy` 20.
+- **Why 20.** By the critic, keeping three costs 14 points of win rate on the median offer, and is best on only 4% of
+  offers. A bonus five times the usual would have moved the share of threes from 4.1% to 4.5%. Twenty times moves it
+  to about 9%. That costs 1.5 points of win rate early in the night and, as the bonus fades, 0.06 at its end.
+- **Forced draws start at 35 trains, not 20.** Nearly half of DeepTTR's later draws come with more than 20 trains left.
+  At 1 in 100 decisions, about one seat in eight is made to draw.
+
+**What this cannot fix:** the network still never decides to draw tickets in mid-game. It gives that move a chance of
+less than 1 in a billion, so neither forced draws nor a larger bonus teaches it anything about that choice. DeepTTR draws
+in 54% of its games.
+
+---
+
 ## 2026-12-31 — The agent guesses the other side's tickets, and learns for a second night
 
 Look-ahead used to imagine random tickets for the other side. It now guesses them from the track that
