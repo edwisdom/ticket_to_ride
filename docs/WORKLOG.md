@@ -5,6 +5,123 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2027-01-01 — The bolder look doesn't pass, and what a batch of training teaches
+
+The match that was to decide about `lookahead.BOLD` is played: the rule stays off. While it ran, two questions were
+worked out without building anything: what the next night should train, and how small a network built on the map could
+be. All scripts and results are in `runs/2027-01-01-what-next/` of the worktree `strongest-bot-13a6ed` (not in git).
+
+### The bolder look stays off
+
+Both rules looked ahead with the third night's network, in both seats of the playouts, against DeepTTR's large network
+on the same 1,000 new deals, each from both sides. To pass, BOLD had to win at least 2.5 more in 100, clear of the
+margin.
+
+| 2,000 games each | BOLD | today's rule | difference |
+| --- | --- | --- | --- |
+| wins in 100 | 67.7 ± 1.9 | 66.4 ± 2.0 | **+1.3 ± 2.4** |
+| points ahead at the end | 9.7 | 8.0 | +1.7 ± 1.2 |
+| DeepTTR's points from tickets | 20.9 | 24.2 | −3.3 ± 1.0 |
+| our points from tickets | 16.6 | 17.6 | −1.1 ± 0.5 |
+| our points from routes | 86.9 | 87.7 | −0.8 ± 0.3 |
+
+- **It gets in DeepTTR's way more, and pays for about half of that with its own points.** The first half of the match
+  gave +1.0 and the second +1.7, so neither was a fluke. It also takes 1.7 times as long.
+- **The bot's own forecasts promised about 10 wins more.** They have now been far too rosy twice. They can say what is
+  worth a match, not what a change will bring.
+- The match against H6 was not needed. Looking from 42 trains on and three times as many playouts were to follow only if
+  the rule passed.
+- **Today's agent wins 66.4 ± 2.0** with the third night's network. That confirms the morning's 65.6 on 250 deals.
+
+### What one batch of training tells the network
+
+To find out how much a batch teaches at all, the third night's learner played itself for 11.7 million decisions, in 180
+batches as large as training's (65,000), without learning. What the batches agree on is signal; the rest is luck. The
+part that only holds the bonus for variety in balance is taken out (`signal_gpu.py`, `signal_read.py`). The same was done
+with the checkpoint at 0.83 billion decisions, a third of the way into that night.
+
+| | a third of the way | at the end |
+| --- | --- | --- |
+| signal in a batch's push on the network (squared) | 2.7 ± 0.9% | 0.9 ± 0.4% |
+| share of it from moves with more than 40 trains left, which are 62% of all | 45 ± 8% | 11 ± 7% |
+| bonus for variety that the push would balance (in use: 0.014 and 0.005) | 0.015 ± 0.001 | 0.005 ± 0.001 |
+
+How far an update gets for the same amount of luck, where the third night's recipe is 1:
+
+| | a third of the way | at the end |
+| --- | --- | --- |
+| lambda 0.9 instead of 0.95 | 1.31 ± 0.08 | 1.43 ± 0.14 |
+| lambda 0.8 | 1.80 ± 0.23 | 2.16 ± 0.41 |
+| lambda 0.5 | 2.6 ± 0.5 | 3.6 ± 1.0 |
+| lambda 1 | 0.65 ± 0.08 | 0.56 ± 0.13 |
+| half the tables start with 40 trains left | 0.96 ± 0.08 | 1.28 ± 0.06 |
+
+- **Training judges moves by too much of what follows.** That is what `gae_lambda` sets. It has been 0.95 since the
+  start, and nobody had tested it. The critic sees both hands, so its verdict soon after a move is good. What comes later
+  is mostly cards the move had nothing to do with.
+- **The price is trusting the critic's mistakes.** With 0.8 the push agrees with that of the real results to 0.90 ± 0.08
+  a third of the way and 0.79 ± 0.20 at the end, where 1 is full agreement. With 0.9 it is 0.96 ± 0.05 and 0.90 ± 0.12.
+  Before 30 trains, 0.8 undervalues a claim on the ticket plan against a blind draw by 0.35 wins in 100, and 0.9 by 0.1
+  (`lambda_bias.py`, 5 million decisions).
+- **With a lower lambda the bonus for variety must go up,** or it counts for less: 1.3 times at 0.9 and 1.75 times at
+  0.8.
+- **Starting tables in mid-game helps only at the end of a night.** Most of what the third night gained does come late:
+  if the two networks differ only until a side has 40 trains, the third beats the second 51.0 ± 0.6 to 49.0 (16,000
+  games), until 20 trains 54.5 ± 0.9, and to the end 57.8 ± 0.9.
+- **Learning only from the moves with the largest surprises,** as two recent papers do, would cost us more than it
+  saves. The top half keeps 79% of the signal and the top quarter 54%, and both teach the value network that sure things
+  are open (`signal_rows.py`).
+
+This measures pushes, not wins. Nobody has trained with a lower lambda here yet.
+
+### What the next night should change
+
+Nothing in what it practises, three things in how it learns. A trial of two hours should come first.
+
+1. **Lambda 0.9 for the policy only,** or 0.8 if the trial is clearly for it. The value keeps learning with 0.95. That is
+   a new setting, four lines and a test.
+2. **One pass over each batch instead of two** (`epochs`), at a higher learning rate (1.6e-4 falling to 4e-5). The second
+   pass sees the same luck again and takes 3.9 of the 12.6 µs a decision. That makes about 3.5 billion decisions a night,
+   not 2.4 (estimate). Every run so far made two passes.
+3. **A bonus for variety that starts at half the third night's level.**
+
+Lessons from look-ahead stay out: in the full agent they showed no gain.
+
+### How small a network built on the map could be
+
+The bare sketch (32 numbers a route, two rounds of messages between routes and cities) has fewer multiplications than
+our network, yet takes 5.7 times as long to choose and 8.9 times as long to learn. Over 90% of that is moving memory
+(estimate). Our inputs already hold exact distances along the map, so the rounds can go. Without them about 234,000
+weights would do. After an hour of copying the third night's network it would make 40 to 65% of a plain night's decisions
+(estimate).
+
+Cheaper is one small rule for all 100 routes *beside* our network: 36,640 new weights that start at zero, so there is
+nothing to copy. It should cost about a fifth of a night's decisions (estimate, not timed). Ten minutes on the graphics
+chip, without training, can show first whether its weights get more signal than that costs.
+
+### A trap: wrong gradients on this laptop's graphics chip
+
+PyTorch up to 2.13 gets some matrix products wrong on M1 and M2 chips, without a word, when they add up more than 32,768
+rows ([report](https://github.com/pytorch/pytorch/issues/193487)). We have 2.13. Each size was tried 20 times with the
+chip's memory full of old numbers (`chip_stress.py`):
+
+| | right every time | wrong every time |
+| --- | --- | --- |
+| rows added up, in a plain product | 32,768, 40,000, 51,200 and 65,536 | 32,769, 33,000 and 70,000 |
+| positions × 100 routes, in a rule shared by the routes | 320, 400, 512 and 1,024 | 328 and 700 |
+
+How wrong depends on what lies in memory: off by 9% of the largest entry at best, by millions of times at worst.
+`PYTORCH_MPS_PREFER_METAL=1` didn't cure the gradient at 328. Training adds up about 8,200 rows a step and lessons 51,200
+(`lesson_rows` 512), so nothing trained so far is affected. **Anyone who changes `lesson_rows`, or trains a rule shared
+by routes, must first compare a gradient with the processor's.**
+
+### Checks
+
+No code changed, apart from a comment at `lesson_rows`. The signal at the third night's end was also measured on the
+processor alone, with two other sets of 2.6 million decisions, and agrees within the margins.
+
+---
+
 ## 2027-01-01 — A bolder look-ahead, and lessons about routes
 
 Edwin asked what holds the bot back most, and for the best idea to be built. Two things are built, both off by default:

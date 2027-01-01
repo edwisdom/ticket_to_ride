@@ -186,6 +186,8 @@ class TrainConfig:
     lesson_scale: float = 0.005
     #: After every rollout the scorer takes one step, of its own size, on this many of the newest
     #: lessons. So `lesson_rows / lessons` is how often it learns from each.
+    #: Change it only after comparing a gradient with the processor's: at 328 or 700, PyTorch 2.13
+    #: gets it wrong on Apple's graphics chips, without a word (docs/WORKLOG.md, 2027-01-01).
     lesson_rows: int = 512
     lesson_lr: float = 1e-3
     #: Count ticket points in the return: the potential ends at `ticket_shaping` x the
