@@ -45,6 +45,7 @@ Ride (US map) over enough games to be sure.
 | Dec 31 | A second night of self-play | Beats the first night's network 64% of the time, over 20,000 games |
 | Dec 31 | First games against another program | DeepTTR's network beats our newest one in 61.5% of games. Our full agent, looking ahead, beats that network in 59.2%. When DeepTTR looks ahead too, on its small network, ours wins 59 of 100 |
 | Dec 31 | The friend plays our newest agent twice | It wins both, 122–107 and 118–105 |
+| Jan 1, 2027 | A third night, with random hands of tickets to practise on | Beats the second night's network 57% of the time. Against DeepTTR's network it wins 42.9%, up from 38.5% |
 | Jan 1, 2027 | We take our lost games against DeepTTR apart | Our network alone loses 22 in 100 by its late routes, and more practice doesn't find the better ones |
 
 ## Decisions, and why
@@ -161,7 +162,8 @@ kind, 70 against DeepTTR and 23 against H6, and was still improving when it stop
 **Put both additions into one night** (Dec 31). The third night practises random hands of tickets and also learns to
 guess the other side's. Edwin wanted both. *Cost:* whatever comes out, we can't say which of the two did it. Two runs to
 compare would have taken two nights. Three trials of ten minutes came first. They could only catch damage, and found a
-dip of two points.
+dip of two points. *How it turned out:* the network finishes more of its tickets and wins more, against DeepTTR too. But it
+still opens with the same hands as before in 91% of deals. Plain practice might have brought some of this as well.
 
 **Play every game in both engines at once** (Dec 31). To play DeepTTR, both programs get the same deal, each
 reads the game from its own engine, and every card, legal move and score is compared as they go. *Cost:* a
@@ -413,6 +415,7 @@ games each, nobody looking ahead:
 |---|---|---|---|---|---|
 | The first night's network | 29.5% ± 2.7% | 104 | +10 | 117 | +33 |
 | The second night's network | 38.5% ± 2.8% | 108 | +14 | 116 | +33 |
+| The third night's network, a day later | 42.9% ± 2.9% | 111 | +16 | 114 | +32 |
 
 Nothing of ours had warned us. The second night's network beats H6 88% of the time and every earlier agent
 we have. Even DeepTTR's small network, a seventh the size of its large one, beats it 56% of the time.
@@ -477,7 +480,26 @@ even. It's an estimate, not a match.
 
 **What we think it means.** Our network has only ever met itself, and both sides nearly always held two cheap
 tickets. It never practised bigger hands, and without practice the cheap ones really are its best choice.
-That is an explanation, not something we've tested.
+
+**What practice with other hands brought** (Jan 1). On the third night a quarter of all opening hands were picked at
+random, and about one seat in eight was made to draw more tickets later.
+
+| The network against DeepTTR's, on the same deals | After the second night | After the third | Change |
+|---|---|---|---|
+| Wins, choosing its own tickets (1,000 games) | 38.5% | 42.9% | +4.5 ± 3.9 |
+| Wins, with DeepTTR choosing its tickets (500 games) | 30.2% | 38.4% | +8.2 ± 5.0 |
+| Share it finishes of its own tickets | 76% | 81% | |
+| Share it finishes of the ones DeepTTR picks | 66% | 75% | |
+| Points from its own tickets | 13.9 | 16.2 | +2.3 ± 0.9 |
+| Points from routes | 88.7 | 88.4 | −0.3 ± 0.4 |
+
+So all of the gain is in finishing tickets, which fits the explanation. It doesn't prove it: the network also had another
+night of practice and a second new task. Dearer tickets no longer clearly cost it games: handing it DeepTTR's choices
+takes 2.8 ± 4.1 wins in 100 from it, where it took 7.2 ± 3.9 before. But its taste hasn't changed. It still keeps three
+tickets in under 2% of games.
+
+*Each night adds less.* The second night's network beat the first's 63.7% of the time, the third's beats the second's
+57.2% (4,000 games). In the last quarter of the night its lead no longer grew, though by then it is set to learn slowly.
 
 **What we got wrong on the way.** The first look split the games by how many tickets DeepTTR ended up with. It
 won 58% when it stopped at two, not far below its 62% overall, so for ten minutes we said tickets weren't
@@ -628,7 +650,7 @@ read once. The details are in the folder `2026-12-31-ticket-guessing`.
 - How much do two runs differ by luck alone? Every setting so far has been run once.
 - How good is the night's agent against a strong person who is taking their time? Two quick games
   with Edwin can't say.
-- Would practice with bigger hands of tickets close the gap to DeepTTR?
+- Practice with random hands closed about a sixth of the gap to DeepTTR's network in tickets. What closes the rest?
 - Would the network play better if it also had to guess the other side's tickets at every position? As a guess for
   look-ahead it is no help: our small one finds DeepTTR's real tickets three times as well.
 - How do we teach a move that the network never tries, such as drawing tickets in mid-game?
