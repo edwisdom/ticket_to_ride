@@ -8,11 +8,11 @@ with. Once we agree, PLAN.md §14.3 changes to match. The history and evidence a
 
 The third night worked, and it worked where we aimed. After practising with random hands of tickets, the network finishes
 81% of its own tickets instead of 76%, and 75% of the ones DeepTTR would pick instead of 66%. It beats the second
-night's network 57% of the time, and DeepTTR's 43% of the time, up from 38.5%.
-Its match with look-ahead is being played as I write.
+night's network 57% of the time, and DeepTTR's 43% of the time, up from 38.5%. Looking ahead, it beats DeepTTR's network
+66% of the time, up from 59%.
 
 It still prefers cheap tickets, and each night adds less. The second night's network beat the first's 64% of the time,
-the third's beats the second's 57%. So I wouldn't simply repeat it.
+the third's beats the second's 57%. So I'd repeat it only on a night when nothing better is ready.
 
 We also know better where it loses. Late in the game the network picks the wrong routes, and practice doesn't mend
 that, because it almost never tries the right ones. Look-ahead finds them, but our rule for trusting it was too
@@ -28,8 +28,8 @@ cautious.
 
 | It wins against | The first night's network | The second night's | The third night's | The third, looking ahead |
 |---|---|---|---|---|
-| H6, our best scripted bot | 86% | 88% | 90% | not played |
-| DeepTTR, not looking ahead | 29.5% | 38.5% | 42.9% | being played |
+| H6, our best scripted bot | 86% | 88% | 90% | not played yet |
+| DeepTTR, not looking ahead | 29.5% | 38.5% | 42.9% | 65.6% |
 
 Looking ahead, the second night's network won 94% against H6 and 59.2% against DeepTTR's large network. Against
 DeepTTR's small network it won 59 of 100 games when that looked ahead too.
@@ -88,7 +88,8 @@ Each has to win 2 more games in 100 on the same deals, or we leave it.
 
 That match tells us which program is better. In every match against its large network so far, DeepTTR played without
 looking ahead. With it, a move takes that network about 10 seconds on this laptop. Showing that a 55% win rate is better
-than even takes about 600 games, or three and a half days.
+than even takes about 600 games, or three and a half days. I'd now expect ours to be slightly ahead, but that's an
+estimate from other matches.
 
 A rented machine needs hours. I'd expect about $25 for the match, and it could be twice that, so I'd start with a speed
 test for $1. Our own big test matches could go there too, for a few dollars each, in under an hour instead of three.
@@ -121,7 +122,7 @@ enough to train here, which would begin by copying our current network instead o
 
 | Idea | Why it can wait |
 |---|---|
-| Another night of the same training | Each night adds less: 9 more wins in 100 against DeepTTR after the second, 4.5 after the third |
+| Another night of the same training | It still helps, but each night adds less. The network alone won 9 more games in 100 against DeepTTR after the second night, and 4.5 more after the third |
 | Lessons about the late routes | They're built. With them the network alone wins 58% instead of 44% against DeepTTR's small network, but hardly more against its large one, and look-ahead finds most of those routes anyway |
 | Teaching it to draw tickets in mid-game | It never tries, so practice can't teach it. But DeepTTR's draws were worth only about 3 wins in 100 to it, and even that could be luck |
 | A mix of training opponents (the style league, Phase 6.1) | DeepTTR trained that way, so it's worth trying if practice alone isn't enough |

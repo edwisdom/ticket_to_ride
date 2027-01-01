@@ -45,7 +45,7 @@ Ride (US map) over enough games to be sure.
 | Dec 31 | A second night of self-play | Beats the first night's network 64% of the time, over 20,000 games |
 | Dec 31 | First games against another program | DeepTTR's network beats our newest one in 61.5% of games. Our full agent, looking ahead, beats that network in 59.2%. When DeepTTR looks ahead too, on its small network, ours wins 59 of 100 |
 | Dec 31 | The friend plays our newest agent twice | It wins both, 122–107 and 118–105 |
-| Jan 1, 2027 | A third night, with random hands of tickets to practise on | Beats the second night's network 57% of the time. Against DeepTTR's network it wins 42.9%, up from 38.5% |
+| Jan 1, 2027 | A third night, with random hands of tickets to practise on | Beats the second night's network 57% of the time. Against DeepTTR's network it wins 42.9%, up from 38.5%, and 65.6% when it looks ahead, up from 59.2% |
 | Jan 1, 2027 | We take our lost games against DeepTTR apart | Our network alone loses 22 in 100 by its late routes, and more practice doesn't find the better ones |
 
 ## Decisions, and why
@@ -476,7 +476,8 @@ tickets at random. It isn't short of time either, with 28 times as long per move
 
 *What to expect from its large network.* That one is stronger by 44 to 91 Elo, going by its own ratings and by how our
 network and our full agent do against each. That would put our agent at 46% to 53% against DeepTTR at its best: about
-even. It's an estimate, not a match.
+even. It's an estimate, not a match. With the third night's network the same sum gives 53% to 59%, if what it gained
+against DeepTTR's large network carries over.
 
 **What we think it means.** Our network has only ever met itself, and both sides nearly always held two cheap
 tickets. It never practised bigger hands, and without practice the cheap ones really are its best choice.
@@ -488,18 +489,21 @@ random, and about one seat in eight was made to draw more tickets later.
 |---|---|---|---|
 | Wins, choosing its own tickets (1,000 games) | 38.5% | 42.9% | +4.5 ± 3.9 |
 | Wins, with DeepTTR choosing its tickets (500 games) | 30.2% | 38.4% | +8.2 ± 5.0 |
+| Wins of the full agent, looking ahead and guessing tickets (500 games) | 59.2% | 65.6% | +6.4 ± 5.2 |
 | Share it finishes of its own tickets | 76% | 81% | |
 | Share it finishes of the ones DeepTTR picks | 66% | 75% | |
 | Points from its own tickets | 13.9 | 16.2 | +2.3 ± 0.9 |
 | Points from routes | 88.7 | 88.4 | −0.3 ± 0.4 |
 
-So all of the gain is in finishing tickets, which fits the explanation. It doesn't prove it: the network also had another
-night of practice and a second new task. Dearer tickets no longer clearly cost it games: handing it DeepTTR's choices
-takes 2.8 ± 4.1 wins in 100 from it, where it took 7.2 ± 3.9 before. But its taste hasn't changed. It still keeps three
-tickets in under 2% of games.
+So the points it gained come from finishing tickets and not from routes, which fits the explanation. It doesn't prove
+it: the network also had another night of practice and a second new task. Look-ahead keeps the whole gain: with it, our
+side scores 3.4 ± 1.5 points more than before, and DeepTTR as many as before. Dearer tickets no longer clearly cost it
+games: handing it DeepTTR's choices takes 2.8 ± 4.1 wins in 100 from it, where it took 7.2 ± 3.9 before. But its taste
+hasn't changed. It still keeps three tickets in under 2% of games.
 
 *Each night adds less.* The second night's network beat the first's 63.7% of the time, the third's beats the second's
-57.2% (4,000 games). In the last quarter of the night its lead no longer grew, though by then it is set to learn slowly.
+57.2% (4,000 games). Against DeepTTR the network alone gained 9 wins in 100, then 4.5. In the last quarter of the night
+its lead no longer grew, though by then it is set to learn slowly.
 
 **What we got wrong on the way.** The first look split the games by how many tickets DeepTTR ended up with. It
 won 58% when it stopped at two, not far below its 62% overall, so for ten minutes we said tickets weren't
