@@ -1,8 +1,7 @@
 # What to try next, and why
 
-*Updated 2027-01-01, after the third night and the match that was to decide about a bolder look-ahead. Still a proposal to
-argue with. Once we agree, PLAN.md §14.3 changes to match. The history and evidence are in
-[lab_notebook.md](lab_notebook.md).*
+*Updated 2027-01-01, after the trial that chose the next night's settings. Still a proposal to argue with. Once we
+agree, PLAN.md §14.3 changes to match. The history and evidence are in [lab_notebook.md](lab_notebook.md).*
 
 ## The short version
 
@@ -16,11 +15,11 @@ for 2.5. So it stays off, and the next gain has to come from training.
 
 There we found something to improve. Late in the night, about 99% of what a batch of games taught the network was luck.
 
-1. **Train again, but learn more from each game.** Three settings change, and a two-hour trial decides about them today.
+1. **Train again, but learn more from each game.** Three settings change. They passed their trial today, and the night is
+   ready to start.
 2. **Play DeepTTR at its best,** its large network looking ahead. That needs a rented machine.
 3. **Play people.** Your games are still the test that counts.
-4. **Give it one rule for all routes.** That's small enough for this laptop, but first we measure whether it's worth a trial.
-5. **Build the map into the network.** That's the big step, and in the long run I expect the most from it.
+4. **Build the map into the network.** That's the big step, and in the long run I expect the most from it.
 
 ## Where we stand
 
@@ -31,6 +30,9 @@ There we found something to improve. Late in the night, about 99% of what a batc
 
 Looking ahead, the second night's network won 94% against H6 and 59% against DeepTTR's large network. Against
 DeepTTR's small network it won 59 of 100 games when that looked ahead too.
+
+**Training still makes the full agent better,** not only the network in it. On the same 2,000 games against DeepTTR's
+large network, the full agent won 66% with the third night's network and 58% with the second night's.
 
 | Average per game | Our new network | DeepTTR | You, against H6 |
 |---|---|---|---|
@@ -64,23 +66,39 @@ don't add up.
 
 What it practises stays the same. How it learns changes:
 
-| | The third night | Tonight, if the trial agrees |
+| | The third night | The next one |
 |---|---|---|
 | How much of what follows a move counts in judging it | 0.95 | 0.9 |
-| How often it learns from each decision | twice | once, which leaves time for about 3.5 billion decisions instead of 2.4 |
-| The bonus for varied play | starts high | starts at half that |
+| How often it learns from each decision | twice | once, which leaves time for about 4 billion decisions instead of 2.4 |
+| The bonus for varied play | starts high | starts lower |
 
 Most of what follows a move is cards that had nothing to do with it. So the less of it counts, the less luck it learns
-from. By our measurements an update then gets 1.3 to 1.4 times as far.
+from.
 
-**The trial:** three runs of 35 minutes from the same point of the third night, with the old settings, the new ones and a
-version that goes further. Then every pair plays 40,000 games, and each of the three plays DeepTTR. The new settings go
-into the night if they do at least as well as the old ones.
+**The trial said yes.** The old and the new settings each trained twice for 35 minutes, from the same point of the third
+night.
 
-**What I expect:** about 3 more wins in 100 against DeepTTR from another night, and 1 to 1.5 on top from the changes. Both
-are estimates, and the changes could also cost us a little.
+| | The old settings | The new ones |
+|---|---|---|
+| Decisions in 35 minutes | 165 million | 268 million |
+| Games won against each other | 49.5% | 50.5% |
+| Games won against DeepTTR's large network, 2,000 each | 39.1% | 42.6% |
 
-**The catch:** we don't know how much two equal runs differ by luck. So a close trial gets repeated.
+The lead is small, but it shows in all four pairings, and again on 80,000 games with fresh deals. The lead against
+DeepTTR is less certain than it looks. One of the two old runs came out weak, and counted in points the lead is only
+about half as big. A version that went further, counting 0.8, was no better.
+
+**What I expect:** about 4 more wins in 100 against DeepTTR from nine hours of it. That's an estimate, and anything from
+none to 8 wouldn't surprise me.
+
+**The catch:** 35 minutes can't show what a whole night brings. And the three settings changed together, so we can't say
+which of them helped.
+
+It starts with one command, from the worktree `strongest-bot-13a6ed`:
+
+```bash
+.venv/bin/python runs/2027-01-01-what-next/night/start.py once-0.9 until=07:00
+```
 
 ### 2. Play DeepTTR at its best
 
@@ -104,32 +122,23 @@ it, 122–107 and 118–105. The review now shows what it thought you held, move
 Play slowly, and expect it to go for your gaps. If you win eight games of ten, it isn't there yet. If you
 win two or fewer, it's probably better than you.
 
-### 4. Give it one rule for all routes
-
-Our network has to learn each of the 100 routes for itself. A small part beside it would judge all of them by one rule,
-from 18 facts such as a route's points and how far it makes the other side go round. It starts at zero, so at first it
-changes nothing.
-
-There is a first sign that this matters. A version that learned from look-ahead won 57.6% against the same network without
-it. But against DeepTTR's large network it brought nothing we could see, so I wouldn't expect much from its first night. Ten
-minutes of measuring, without any training, show whether it's worth a trial.
-
-### 5. Build the map into the network
+### 4. Build the map into the network
 
 Ours reads the board as one long list of numbers. DeepTTR's reads each route, city and ticket as a thing of its own, and
 knows which of them touch. It is also 17 times larger.
 
 That costs far more computing for each move. Even the smallest useful version would get through only about half as many
 games a night on this laptop. On a rented GPU I'd estimate $50 for one try and $150 to $200 in all, and it could be three
-times that. So I'd first see how far steps 1 to 4 take us.
+times that. So I'd first see how far another night or two take us.
 
 ## What I'd leave for later
 
 | Idea | Why it can wait |
 |---|---|
 | A bolder look-ahead | It failed its match today. It gets in DeepTTR's way more, but pays for half of that with its own points |
+| One rule for all routes, beside what it knows about each | Practice clearly knows which way to push it, towards blocking. But one step that way won only 0.6 more games in 100, and it would cost a fifth of a night's games |
 | Looking ahead earlier, or for three times as long | Both were to follow if the bolder rule passed. With today's rule, looking from the first move on brought nothing |
-| Starting some practice games in the middle | By our measurements it helps only towards the end of a night. Worth trying once the changes above are settled |
+| Starting some practice games in the middle | By our measurements it helps only towards the end of a night. Worth a trial after the next one |
 | Lessons about the late routes | They're built. With them the network alone wins 58% instead of 44% against DeepTTR's small network, but hardly more against its large one, and look-ahead finds most of those routes anyway |
 | Teaching it to draw tickets in mid-game | It never tries, so practice can't teach it. But DeepTTR's draws were worth only about 3 wins in 100 to it, and even that could be luck |
 | A mix of training opponents (the style league, Phase 6.1) | DeepTTR trained that way, so it's worth trying if practice alone isn't enough |
@@ -182,6 +191,6 @@ Wi-Fi, with no password.
 
 All three nights' networks, everyone's games, the matches against DeepTTR and a copy of October's runs are in
 one git-ignored folder: `runs/` in the worktree `.claude/worktrees/eager-driscoll-1a583f`. The second night's
-training run is in `runs/` of the worktree `guess-tickets-f1ac33`, the third night's in `bigger-hands-d21fb5`, and the
-search for what holds it back in `strongest-bot-13a6ed`. Cleaning up any of these worktrees would delete
-what's in it. I'd move them all into `runs/` in the main checkout.
+training run is in `runs/` of the worktree `guess-tickets-f1ac33`, and the third night's in `bigger-hands-d21fb5`. The
+search for what holds it back, today's trial and the script that starts the next night are in `strongest-bot-13a6ed`.
+Cleaning up any of these worktrees would delete what's in it. I'd move them all into `runs/` in the main checkout.

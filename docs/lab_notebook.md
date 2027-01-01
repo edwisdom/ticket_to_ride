@@ -16,10 +16,10 @@ or something breaks in a way worth telling. A few lines are enough:
 A bot, trained on modest hardware, that beats the best human players at two-player Ticket to
 Ride (US map) over enough games to be sure.
 
-| | Today, 2026-12-31 |
+| | Today, 2027-01-01 |
 |---|---|
-| **We can say** | A correct, fast engine for the full game. An agent trained from scratch, in two nights on one laptop, that beats every scripted bot and every earlier agent of ours, and works out its opponent's tickets from the track. Two clear cases of our own yardsticks misleading us. |
-| **We can't say yet** | That it's the best program: DeepTTR's network beats ours. With both looking ahead, ours won 59 of 100 games against its small network, too few to be sure, and it hasn't met the large one that way. Anything about strong human players: Edwin is the only person who has played our bots, and has played a learned one twice, winning once. That a second night would turn out the same. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
+| **We can say** | A correct, fast engine for the full game. An agent trained from scratch, in three nights on one laptop, that beats every scripted bot and every earlier agent of ours, and works out its opponent's tickets from the track. It beats the best rival network we know of in two games of three, as long as that one doesn't look ahead too. Two clear cases of our own yardsticks misleading us. |
+| **We can't say yet** | That it's the best program. When neither looks ahead, DeepTTR's large network still beats ours, 56 to 44. With both looking ahead, ours won 59 of 100 games against its small network, too few to be sure, and it hasn't met the large one that way. Anything about strong human players: Edwin is the only person who has played our bots, and has played a learned one twice, winning once. That the same nights would turn out as well a second time. Anything about 3–5 players or other maps, where no agent has been trained past a quick test. |
 
 ## Timeline
 
@@ -48,6 +48,7 @@ Ride (US map) over enough games to be sure.
 | Jan 1, 2027 | A third night, with random hands of tickets to practise on | Beats the second night's network 57% of the time. Against DeepTTR's network it wins 43.6% of 3,000 games, up from 37.4%, and 65.6% when it looks ahead, up from 59.2% |
 | Jan 1, 2027 | We take our lost games against DeepTTR apart | Our network alone loses 22 in 100 by its late routes, and more practice doesn't find the better ones |
 | Jan 1, 2027 | A bolder look-ahead gets its match | 67.7% against DeepTTR's network, where today's rule wins 66.4% of the same 2,000 games. We had asked for 2.5 more, so it stays off |
+| Jan 1, 2027 | New training settings pass a trial | In the same 35 minutes they beat the old ones 50.5 to 49.5. Against DeepTTR's network they win 42.6%, the old ones 39.1% |
 
 ## Decisions, and why
 
@@ -166,6 +167,24 @@ compare would have taken two nights. Three trials of ten minutes came first. The
 dip of two points. *How it turned out:* the network finishes more of its tickets and wins more, against DeepTTR too. But it
 still opens with the same hands as before in 91% of deals. Plain practice might have brought some of this as well.
 
+**Learn from each decision once, and judge a move by less of what follows** (Jan 1). Late in a night nearly everything
+training learns is luck (see "Where the games go"). So three settings changed together. Each decision is learned from
+once instead of twice, which leaves time for more games. What follows a move counts for less in judging it, 0.9 instead
+of 0.95. And the bonus for varied play was scaled to weigh the same as before. *Why a trial first:* we had measured how
+far training pushes, not what it wins. *How it turned out:* in the same 35 minutes the new settings got through 1.6
+times as many decisions. Two runs of each met in four pairings, and the new ones won all four, by 50.5 to 49.5 on
+average (± 0.4 for each pairing). On fresh deals it was 50.7. Against DeepTTR's large network they won 3.4 ± 2.5 more
+in 100. In points that lead is only 0.9 ± 1.2 a game, and one of the old runs came out weak. Going further, to 0.8,
+brought nothing more. *Cost:* we can't say which of the three helped, and 35 minutes don't show what a night brings.
+
+**Play one step before training a new part** (Jan 1). Our network has weights of its own for each of the 100 routes. We
+wanted to add a rule that judges them all alike, from facts such as how far a route makes the other side go round. Before
+training it, we measured whether self-play knows which way to push it. It does, about five times as clearly as for the
+network's own weights, and it pushes towards blocking. Then the network played with one step that way, without any
+training, and won 50.6 ± 0.4 in 100 at best. The rule would also cost a fifth of a night's games, so we took it out
+again. *What we learned:* the first measurement says how steep the hill is, the played step how high. The step takes two
+minutes, so next time it comes first.
+
 **Play every game in both engines at once** (Dec 31). To play DeepTTR, both programs get the same deal, each
 reads the game from its own engine, and every card, legal move and score is compared as they go. *Cost:* a
 small patch to our copy of its engine. *How it turned out:* no unexplained difference in 4,900 games, and
@@ -237,6 +256,10 @@ beating it would prove less once we had trained on it.
 - **Looking ahead helps without any training.** Late in the game, the agent plays each legal move
   out on many guesses at what it can't see. It changes about one move a game and wins two games
   in three against itself. Against H6, whose habits it guesses wrong, we saw no gain.
+- **Look-ahead doesn't make up for what training adds.** We gave the agent that looks ahead the second night's network
+  and then the third's. Against DeepTTR's large network it won 58.1% and 66.4% of the same 2,000 games, a gain of 8.3 ±
+  2.7. Playing alone, the same two networks are 4.5 ± 3.9 apart. So we see none of the gain get lost, and training is
+  still worth it. About three quarters of it comes from the agent's own moves, the rest from better imagined games.
 - **Knowing the other side's tickets would be worth more still:** 85% instead of 58%, with the
   same look-ahead. In October, bots told the tickets gained about 10 Elo from blocking with them.
 - **We misjudged the ticket guess twice in one morning.** First we led with what it gains against its own
@@ -569,11 +592,12 @@ itself, so the full agent may gain nothing. Teaching the whole network instead o
 or wrecked it.
 
 **Late in a night, training learns almost only from luck.** We let the third night's network play itself for 11.7
-million decisions without learning, and looked at what its training batches agree on. A third of the way into the night,
-2.7 ± 0.9% of what a batch tells the network is signal. At the end it is 0.9 ± 0.4%. The rest is the luck of the cards.
-One reason is a setting nobody had ever tested: how much of what follows a move counts in judging it. We count too much
-of it. Most of what comes later is cards the move had nothing to do with. Counting less, an update gets 1.3 to 1.4 times
-as far for the same luck. That measures how far training pushes, not games won, so a trial comes first.
+million decisions without learning, and looked at what its training batches agree on. A third of the way into the
+night, 2.7 ± 0.9% of what a batch tells the network is signal. At the end it is 0.9 ± 0.4%. The rest is the luck of the
+cards. One reason is a setting nobody had ever tested: how much of what follows a move counts in judging it. We count
+too much of it. Most of what comes later is cards the move had nothing to do with. Counting less, an update gets 1.3 to
+1.4 times as far for the same luck. That measures how far training pushes, not games won, so a trial came first. It is
+under "Decisions": the new settings passed, by a little.
 
 ## Other things that went wrong
 
@@ -675,7 +699,9 @@ read once. The details are in the folder `2026-12-31-ticket-guessing`.
 ## Open questions
 
 - What brought the tickets: the slow fade, the longer run, the visible offer, or luck?
-- How much do two runs differ by luck alone? Every setting so far has been run once.
+- How much do two nights differ by luck alone? Two runs of 35 minutes with the same settings came within 0.3 in 100 of
+  each other. Against DeepTTR they were 1 and 3 in 100 apart, which the error of those matches covers. No night has been
+  repeated.
 - How good is the night's agent against a strong person who is taking their time? Two quick games
   with Edwin can't say.
 - Practice with random hands closed about a sixth of the gap to DeepTTR's network in tickets. What closes the rest?
@@ -683,8 +709,8 @@ read once. The details are in the folder `2026-12-31-ticket-guessing`.
 - Would the network play better if it also had to guess the other side's tickets at every position? As a guess for
   look-ahead it is no help: our small one finds DeepTTR's real tickets three times as well.
 - How do we teach a move that the network never tries, such as drawing tickets in mid-game?
-- Does the network learn faster if a move is judged by less of what follows it? By our measurements it should. A trial
-  on January 1 has to show it.
+- Which of the three new training settings helps: learning once from each decision, counting less of what follows, or the
+  bonus? They were only tried together. And does their small lead grow over a whole night?
 - Does the full agent gain anything from a network that was taught the late routes?
 - Does ours beat DeepTTR's large network when both look ahead? We expect about even. Showing that a 55% win rate is
   better than even takes about 600 games.

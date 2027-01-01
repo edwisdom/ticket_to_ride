@@ -115,6 +115,11 @@ values learn exactly as before, and that the setting left alone changes nothing.
 its game files. A sub-agent reviewed the code of both settings, and another tried to refute the measurement of the rule:
 it found the mistake with the bonus and proposed to play the step.
 
+After the merge, the session that started this one counted both matches again from the game files and got the same
+numbers. It also played the four pairs on 10,000 fresh deals each: 50.5, 51.0, 50.5 and 50.7 in 100 for the new recipe
+(± 0.6 each). In points, the lead against DeepTTR is 0.9 ± 1.2 a game. Across these games a point is worth about 1.6
+wins in 100, so the points speak for half the lead that the wins do.
+
 ---
 
 ## 2027-01-01 — The bolder look doesn't pass, and what a batch of training teaches
