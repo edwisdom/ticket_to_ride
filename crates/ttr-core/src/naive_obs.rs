@@ -648,6 +648,8 @@ fn claim_facts(
 
 #[cfg(test)]
 mod tests {
+    use rayon::prelude::*;
+
     use super::*;
     use crate::config::RuleConfig;
     use crate::heuristic::{Heuristic, HeuristicParams, Tier};
@@ -698,42 +700,50 @@ mod tests {
         state.n_players()
     }
 
+    /// How many observations it compared, in every kind of game.
     fn sweep(seeds: std::ops::Range<u64>, every: usize) -> usize {
+        let games: Vec<_> = configs()
+            .into_iter()
+            .flat_map(|(map, n)| seeds.clone().map(move |seed| (map, n, seed)))
+            .collect();
+        games
+            .par_iter()
+            .map(|&(map, n, seed)| compare(map, n, seed, every))
+            .sum()
+    }
+
+    /// The same for one deck, played at random and by H3.
+    fn compare(map: &str, n: usize, seed: u64, every: usize) -> usize {
+        let game = Game::new(RuleConfig::new(map, n).unwrap()).unwrap();
         let mut compared = 0;
-        for (map, n) in configs() {
-            let game = Game::new(RuleConfig::new(map, n).unwrap()).unwrap();
-            for seed in seeds.clone() {
-                // Random play reaches the corners; H3 reaches positions a player would.
-                for heuristic in [false, true] {
-                    let mut state = game.new_initial_state(seed);
-                    let mut rng = stream(seed, &[Part::Str("naive-obs")]);
-                    let mut agents: Vec<Heuristic> = (0..n)
-                        .map(|s| {
-                            let mut h = Heuristic::new(Tier::H3, HeuristicParams::default(), 0);
-                            h.begin_game(s, seed);
-                            h
-                        })
-                        .collect();
-                    let mut step = 0;
-                    loop {
-                        if step % every == 0 || state.offer_len > 0 || state.is_terminal() {
-                            let context =
-                                format!("{map} {n}P seed {seed} h3={heuristic} step {step}");
-                            compared += check(&state, &context);
-                        }
-                        if state.is_terminal() {
-                            break;
-                        }
-                        let action = if heuristic {
-                            let seat = usize::from(state.current_player());
-                            agents[seat].act(&mut state)
-                        } else {
-                            state.sample_legal(&mut rng).unwrap()
-                        };
-                        state.step(action).unwrap();
-                        step += 1;
-                    }
+        // Random play reaches the corners; H3 reaches positions a player would.
+        for heuristic in [false, true] {
+            let mut state = game.new_initial_state(seed);
+            let mut rng = stream(seed, &[Part::Str("naive-obs")]);
+            let mut agents: Vec<Heuristic> = (0..n)
+                .map(|s| {
+                    let mut h = Heuristic::new(Tier::H3, HeuristicParams::default(), 0);
+                    h.begin_game(s, seed);
+                    h
+                })
+                .collect();
+            let mut step = 0;
+            loop {
+                if step % every == 0 || state.offer_len > 0 || state.is_terminal() {
+                    let context = format!("{map} {n}P seed {seed} h3={heuristic} step {step}");
+                    compared += check(&state, &context);
                 }
+                if state.is_terminal() {
+                    break;
+                }
+                let action = if heuristic {
+                    let seat = usize::from(state.current_player());
+                    agents[seat].act(&mut state)
+                } else {
+                    state.sample_legal(&mut rng).unwrap()
+                };
+                state.step(action).unwrap();
+                step += 1;
             }
         }
         compared
