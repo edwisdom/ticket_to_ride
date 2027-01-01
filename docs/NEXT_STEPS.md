@@ -1,27 +1,25 @@
 # What to try next, and why
 
-*Updated 2027-01-01, after the third night and a search for what holds the agent back. Still a proposal to argue
-with. Once we agree, PLAN.md §14.3 changes to match. The history and evidence are in
+*Updated 2027-01-01, after the third night and the match that was to decide about a bolder look-ahead. Still a proposal to
+argue with. Once we agree, PLAN.md §14.3 changes to match. The history and evidence are in
 [lab_notebook.md](lab_notebook.md).*
 
 ## The short version
 
 The third night worked, and it worked where we aimed. After practising with random hands of tickets, the network finishes
 81% of its own tickets instead of 76%, and 75% of the ones DeepTTR would pick instead of 66%. It beats the second
-night's network 57% of the time, and DeepTTR's 43% of the time, up from 38.5%. Looking ahead, it beats DeepTTR's network
+night's network 57% of the time, and DeepTTR's 44% of the time, up from 37%. Looking ahead, it beats DeepTTR's network
 66% of the time, up from 59%.
 
-It still prefers cheap tickets, and each night adds less. The second night's network beat the first's 64% of the time,
-the third's beats the second's 57%. So I'd repeat it only on a night when nothing better is ready.
+I had hoped a bolder look-ahead would add more at once. It won 1.3 more games in 100, give or take 2.4, where we had asked
+for 2.5. So it stays off, and the next gain has to come from training.
 
-We also know better where it loses. Late in the game the network picks the wrong routes, and practice doesn't mend
-that, because it almost never tries the right ones. Look-ahead finds them, but our rule for trusting it was too
-cautious.
+There we found something to improve. Late in the night, about 99% of what a batch of games taught the network was luck.
 
-1. **Let it act on what it sees.** A bolder look-ahead is built, and a match of 4,000 games decides today.
-2. **Then look earlier, and for longer.** Each is one number to change and one match.
-3. **Play DeepTTR at its best,** its large network looking ahead. That needs a rented machine.
-4. **Play people.** Your games are still the test that counts.
+1. **Train again, but learn more from each game.** Three settings change, and a two-hour trial decides about them today.
+2. **Play DeepTTR at its best,** its large network looking ahead. That needs a rented machine.
+3. **Play people.** Your games are still the test that counts.
+4. **Give it one rule for all routes.** That's small enough for this laptop, but first we measure whether it's worth a trial.
 5. **Build the map into the network.** That's the big step, and in the long run I expect the most from it.
 
 ## Where we stand
@@ -29,9 +27,9 @@ cautious.
 | It wins against | The first night's network | The second night's | The third night's | The third, looking ahead |
 |---|---|---|---|---|
 | H6, our best scripted bot | 86% | 88% | 90% | not played yet |
-| DeepTTR, not looking ahead | 29.5% | 38.5% | 42.9% | 65.6% |
+| DeepTTR's large network, not looking ahead | 30% | 37% | 44% | 66% |
 
-Looking ahead, the second night's network won 94% against H6 and 59.2% against DeepTTR's large network. Against
+Looking ahead, the second night's network won 94% against H6 and 59% against DeepTTR's large network. Against
 DeepTTR's small network it won 59 of 100 games when that looked ahead too.
 
 | Average per game | Our new network | DeepTTR | You, against H6 |
@@ -57,34 +55,34 @@ don't add up.
 
 - **Practice can't find the late routes.** Six in ten of them had less than 1 chance in 100,000 of being tried, and the
   third night left them there. Look-ahead finds most of them.
-- **Look-ahead can't pick better tickets.** That has to come from training, and the third night made a start.
+- **Neither practice nor look-ahead has taught it to pick better tickets.** After a night of practising with random hands it
+  finishes more of what it holds, but still opens with the same two cheap ones. Against itself those really are best.
 
 ## The steps
 
-### 1. Let it act on what it sees
+### 1. Train again, but learn more from each game
 
-Late in the game the agent plays every possible move out many times. Until now a move had to look about 12 wins in 100
-better before it replaced the network's own choice. We set that before the agent could guess tickets, when its forecasts
-were far too rosy. So it often sees a better move and leaves it.
+What it practises stays the same. How it learns changes:
 
-The bolder rule spends the same number of trial games on telling the best few moves apart, and then plays the best. It
-changes six late moves in ten instead of two.
+| | The third night | Tonight, if the trial agrees |
+|---|---|---|
+| How much of what follows a move counts in judging it | 0.95 | 0.9 |
+| How often it learns from each decision | twice | once, which leaves time for about 3.5 billion decisions instead of 2.4 |
+| The bonus for varied play | starts high | starts at half that |
 
-**The test:** both rules play 2,000 games against DeepTTR's large network, on the same deals. The bolder one has to win
-at least 2.5 more in 100, by more than luck explains. Then it may not lose more than 2 in 100 against H6.
+Most of what follows a move is cards that had nothing to do with it. So the less of it counts, the less luck it learns
+from. By our measurements an update then gets 1.3 to 1.4 times as far.
 
-**The catch:** we expect a gain because the agent's own forecasts say so, and those have flattered us before.
+**The trial:** three runs of 35 minutes from the same point of the third night, with the old settings, the new ones and a
+version that goes further. Then every pair plays 40,000 games, and each of the three plays DeepTTR. The new settings go
+into the night if they do at least as well as the old ones.
 
-### 2. Then look earlier, and for longer
+**What I expect:** about 3 more wins in 100 against DeepTTR from another night, and 1 to 1.5 on top from the changes. Both
+are estimates, and the changes could also cost us a little.
 
-- **From 42 trains on, not 30.** With the cautious rule, looking earlier won nothing. But that rule changes only 2% of
-  the first moves, so it couldn't have shown much. By the forecasts the bolder one also gains between 42 and 31
-  trains, for more than twice the computing.
-- **Three times as many trial games.** A move would take about 0.4 seconds instead of 0.2.
+**The catch:** we don't know how much two equal runs differ by luck. So a close trial gets repeated.
 
-Each has to win 2 more games in 100 on the same deals, or we leave it.
-
-### 3. Play DeepTTR at its best
+### 2. Play DeepTTR at its best
 
 That match tells us which program is better. In every match against its large network so far, DeepTTR played without
 looking ahead. With it, a move takes that network about 10 seconds on this laptop. Showing that a 55% win rate is better
@@ -92,12 +90,12 @@ than even takes about 600 games, or three and a half days. I'd now expect ours t
 estimate from other matches.
 
 A rented machine needs hours. I'd expect about $25 for the match, and it could be twice that, so I'd start with a speed
-test for $1. Our own big test matches could go there too, for a few dollars each, in under an hour instead of three.
+test for $1. Our own big test matches could go there too, for a few dollars each, in under an hour instead of two.
 
 **I'd keep DeepTTR as a test and never train against it.** It's the only outside test we have, and beating it would prove
 less afterwards.
 
-### 4. Play people
+### 3. Play people
 
 It reads people too. In the 14 games by you and your friend that we had recorded by then, it gave the tickets a person
 really held 15 times the chance that a blind guess would. Since then it has won both games your friend played against
@@ -106,23 +104,32 @@ it, 122–107 and 118–105. The review now shows what it thought you held, move
 Play slowly, and expect it to go for your gaps. If you win eight games of ten, it isn't there yet. If you
 win two or fewer, it's probably better than you.
 
+### 4. Give it one rule for all routes
+
+Our network has to learn each of the 100 routes for itself. A small part beside it would judge all of them by one rule,
+from 18 facts such as a route's points and how far it makes the other side go round. It starts at zero, so at first it
+changes nothing.
+
+There is a first sign that this matters. A version that learned from look-ahead won 57.6% against the same network without
+it. But against DeepTTR's large network it brought nothing we could see, so I wouldn't expect much from its first night. Ten
+minutes of measuring, without any training, show whether it's worth a trial.
+
 ### 5. Build the map into the network
 
-Ours reads the board as one long list of numbers, and has to learn each route for itself. DeepTTR's reads each route,
-city and ticket as a thing of its own, and knows which of them touch. It is also 17 times larger.
+Ours reads the board as one long list of numbers. DeepTTR's reads each route, city and ticket as a thing of its own, and
+knows which of them touch. It is also 17 times larger.
 
-There is a first sign that this matters. Adding a tiny network that judges every route by the same rule was enough to win
-57.6% against the same network without it.
-
-It costs far more computing for each move. The estimate is $50 for one try on a rented GPU and $150 to $200 in all, and
-it could be three times that. So I'd first see how far steps 1 to 3 take us. Meanwhile we're looking for a version small
-enough to train here, which would begin by copying our current network instead of starting from nothing.
+That costs far more computing for each move. Even the smallest useful version would get through only about half as many
+games a night on this laptop. On a rented GPU I'd estimate $50 for one try and $150 to $200 in all, and it could be three
+times that. So I'd first see how far steps 1 to 4 take us.
 
 ## What I'd leave for later
 
 | Idea | Why it can wait |
 |---|---|
-| Another night of the same training | It still helps, but each night adds less. The network alone won 9 more games in 100 against DeepTTR after the second night, and 4.5 more after the third |
+| A bolder look-ahead | It failed its match today. It gets in DeepTTR's way more, but pays for half of that with its own points |
+| Looking ahead earlier, or for three times as long | Both were to follow if the bolder rule passed. With today's rule, looking from the first move on brought nothing |
+| Starting some practice games in the middle | By our measurements it helps only towards the end of a night. Worth trying once the changes above are settled |
 | Lessons about the late routes | They're built. With them the network alone wins 58% instead of 44% against DeepTTR's small network, but hardly more against its large one, and look-ahead finds most of those routes anyway |
 | Teaching it to draw tickets in mid-game | It never tries, so practice can't teach it. But DeepTTR's draws were worth only about 3 wins in 100 to it, and even that could be luck |
 | A mix of training opponents (the style league, Phase 6.1) | DeepTTR trained that way, so it's worth trying if practice alone isn't enough |
@@ -149,9 +156,10 @@ show yet that it wins games by it.
 
 ## Questions for you
 
-1. May we rent machines for the matches, for at most $40 in all?
-2. Would you play about ten games against the new agent, at your own pace?
-3. Who should it have to beat? You, a top-ranked online player, several of them?
+1. May the laptop train again tonight, and from when?
+2. May we rent machines for the matches, for at most $40 in all?
+3. Would you play about ten games against the new agent, at your own pace?
+4. Who should it have to beat? You, a top-ranked online player, several of them?
 
 ## To start the games again
 
