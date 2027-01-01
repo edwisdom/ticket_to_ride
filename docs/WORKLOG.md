@@ -42,6 +42,10 @@ gets 8 or 9%, like many others. Then it learns fast.
 
 **Also mended:** a ticket pointed at when its panel went away left the map dimmed.
 
+**On a phone the review had no map.** It was squeezed to nothing beside the panels, and the page was 649 pixels
+wide on a screen of 375. In a tall window the map now takes the full width with the panels under it, as in a game
+that is being played: 351 × 238 on that phone, and 706 × 478 in a window of 768 × 1024, where it was 314 × 213.
+
 ---
 
 ## 2026-12-31 — The agent guesses the other side's tickets, and learns for a second night

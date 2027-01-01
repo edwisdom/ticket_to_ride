@@ -87,7 +87,7 @@
 {:else if !review || !model || !view}
   <p class="notice">Unrolling the game…</p>
 {:else}
-  <div class="review">
+  <div class="review" style="--aspect: {model.layout.size[0] / model.layout.size[1]}">
     <div class="status">
       <strong>{MAP_NAMES[review.game.map]} · {versus(review.game)}</strong>
       <button class="ctl" onclick={() => go(0)} title="The deal (Home)">⏮</button>
@@ -100,7 +100,7 @@
       <span class="where">{at === 0 ? 'The deal' : at === total ? 'The end' : `Move ${at} of ${total}`}</span>
     </div>
 
-    <div class="board-area" style="--aspect: {model.layout.size[0] / model.layout.size[1]}">
+    <div class="board-area">
       <div class="board-fit">
         <Board {model} owner={view.owners} {closed} scores={view.seats.map((s) => s.score)} highlight={pointing ?? []} {recent} />
       </div>
@@ -169,6 +169,15 @@
     padding: 10px 12px 12px;
     height: calc(100vh - 44px);
   }
+  /* In a tall window the map takes all of its width and the panels go under it, as they do in a game
+     that is played. */
+  @media (max-aspect-ratio: 21/20), (max-width: 760px) and (max-aspect-ratio: 5/4) {
+    .review {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, calc((100vw - 24px) / var(--aspect))) minmax(min(400px, 45vh), 1fr);
+      grid-template-areas: 'status' 'board' 'side';
+    }
+  }
   .status {
     grid-area: status;
     display: flex;
@@ -192,6 +201,24 @@
     min-width: 110px;
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+  /* On a phone: whose game and which move, then the slider, then the buttons. */
+  @media (max-width: 680px) {
+    .status {
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    .status strong {
+      flex: 1;
+    }
+    .status strong,
+    .where {
+      order: -2;
+    }
+    .status input[type='range'] {
+      order: -1;
+      flex-basis: 100%;
+    }
   }
   .board-area {
     grid-area: board;
