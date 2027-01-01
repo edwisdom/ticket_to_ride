@@ -20,7 +20,7 @@ pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 from ticket_to_ride.rl import nets, ticket_net  # noqa: E402 -- after the torch skip
-from ticket_to_ride.rl.encode import contract, route_inputs  # noqa: E402
+from ticket_to_ride.rl.encode import contract, route_inputs, rule_inputs  # noqa: E402
 from ticket_to_ride.rl.guess import Guess, Ours, Settings  # noqa: E402
 
 GAME = ttr_rust.Game("mini", 2)
@@ -31,15 +31,18 @@ OLDER_SIZE = next(block[3] for block in ttr_rust.obs_spec("mini") if block[0] ==
 QUICK = Settings(histories=8)
 
 
-@pytest.fixture(scope="module", params=[False, True], ids=["plain", "with a route scorer"])
+@pytest.fixture(scope="module", params=["plain", "with a route scorer", "with a route rule"])
 def net(request: pytest.FixtureRequest) -> nets.MLPPolicy:
     """Of a size of its own, and from before the observation grew: it reads the start of one. Its
-    route scorer, if it has one, reads to the end."""
+    route scorer or route rule, if it has one, reads to the end."""
     torch.manual_seed(7)
-    routes = {"hidden": 8, **route_inputs("mini", 99)} if request.param else None
-    net = nets.MLPPolicy(OLDER_SIZE, GAME.num_distinct_actions, [24, 16], routes=routes)
+    routes = {"hidden": 8, **route_inputs("mini", 99)} if "scorer" in request.param else None
+    rule = rule_inputs("mini") if "rule" in request.param else None
+    net = nets.MLPPolicy(OLDER_SIZE, GAME.num_distinct_actions, [24, 16], routes=routes, rule=rule)
     if net.routes is not None:
         torch.nn.init.normal_(net.routes.score.weight)
+    if net.rule is not None:
+        torch.nn.init.normal_(net.rule.counts.weight)
     return net.eval()
 
 

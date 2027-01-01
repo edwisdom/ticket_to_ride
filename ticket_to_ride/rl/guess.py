@@ -29,7 +29,6 @@ from itertools import combinations
 import numpy as np
 import torch
 import ttr_rust
-from torch.nn import functional
 
 from ticket_to_ride.rl import nets, ticket_net
 from ticket_to_ride.rl.encode import contract, width
@@ -176,8 +175,8 @@ class Ours:
         What it reads is a part for the tickets plus a part for the cards
         (`ttr_core::hands::encode_decision`), and so is what its first layer makes of it. That
         layer runs once for each hand and once for each of `cards`, and the rest of the network
-        on every sum of the two. Its route scorer, if it has one, reads nothing of the cards
-        (`encode.route_inputs`) and runs once for each hand too.
+        on every sum of the two. What its route scorer or route rule reads, if it has one, has
+        nothing of the cards (`encode.route_inputs`), so each hand's row will do.
         """
         cards, which = np.unique(cards, axis=0, return_inverse=True)  # Many histories agree.
         obs = np.empty((len(hands) + len(cards), self.width), np.float32)
@@ -197,11 +196,11 @@ class Ours:
         in `seen` (`[hands, ...]`): `[rows of mask, hands, moves]`. The other moves are most of
         them, and most of the work."""
         legal = np.flatnonzero(mask.any(0))
-        head = self.net.logits
-        logits = functional.linear(h, head.weight[legal], head.bias[legal])
+        moves = torch.from_numpy(legal)
+        logits = self.net.liking(h, seen, moves)
         illegal = torch.from_numpy(mask[:, None, legal] == 0)
         logits.masked_fill_(illegal, nets.MASKED)
         if self.net.routes is not None and self.net.routes.late(seen).any():
-            logits += self.net.claims(seen, logits, torch.from_numpy(legal))
+            logits += self.net.claims(seen, logits, moves)
             logits.masked_fill_(illegal, nets.MASKED)
         return legal, torch.softmax(logits, -1)

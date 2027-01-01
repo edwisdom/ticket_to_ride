@@ -136,7 +136,7 @@ def vecenv_loop(
     so what is measured is the environment and the buffers it fills. Phases are timed
     separately because they scale differently: observe is the encoder across the rayon
     pool, mask and step are cheap, and the pick is Python-side work a policy replaces. The
-    observation goes without its last block, which only a route scorer has worked out.
+    observation goes without its last block, which only some networks have worked out.
     """
     env = ttr_rust.VecEnv(map_name, n_players, n_envs, seed, track_history=False)
     obs = np.zeros((n_envs, before_claims(map_name)), dtype=np.float32)

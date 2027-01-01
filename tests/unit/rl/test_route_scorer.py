@@ -1,5 +1,6 @@
-"""The route scorer (`nets.RouteScorer`): one small network for every route, which a trained
-network can gain without playing any differently until it learns."""
+"""What judges every route alike: the route scorer (`nets.RouteScorer`), which learns from lessons,
+and the route rule (`nets.RouteRule`), which learns from self-play. A trained network can gain
+either without playing any differently until it learns."""
 
 from __future__ import annotations
 
@@ -19,6 +20,7 @@ from ticket_to_ride.rl.encode import (  # noqa: E402
     before_claims,
     contract,
     route_inputs,
+    rule_inputs,
     width,
 )
 from ticket_to_ride.rl.ppo import TrainConfig, Trainer, train  # noqa: E402
@@ -195,3 +197,88 @@ def test_it_can_sit_opposite_a_learner_that_has_none(tmp_path: Path, tiny_checkp
     league = tiny(steps=128, opponents="league", population=opponent)
     trainer = Trainer(league, Run.create("tiny", {}, {}, root=tmp_path))
     assert trainer.rollout.obs.shape[-1] == ROWS.stop, "a population too"
+
+
+# -- The route rule ------------------------------------------------------------
+
+
+def ruled(seen: int, actions: int) -> nets.MLPPolicy:
+    """A network whose rule has learned something, if only noise."""
+    torch.manual_seed(5)
+    net = nets.MLPPolicy(seen, actions, [16], rule=rule_inputs("mini"))
+    assert net.rule is not None
+    torch.nn.init.normal_(net.rule.counts.weight)
+    return net
+
+
+def test_a_fact_counts_the_same_on_every_route() -> None:
+    (obs, _), rule = positions(6), ruled(before_claims("mini"), 1).rule
+    assert rule is not None
+    h = torch.rand(3, 6, 16)  # Three things that the trunk could make of each position.
+    before = rule(h, obs)
+    assert before.shape == (3, 6, rule.count) and before.any()
+    order = torch.randperm(rule.count)
+    moved = obs.clone()
+    moved[:, ROWS] = obs[:, ROWS].unflatten(1, (rule.count, -1))[:, order].flatten(1)
+    torch.testing.assert_close(rule(h, moved), before[..., order])
+
+
+def test_the_rule_adds_as_much_to_all_ways_to_pay_for_a_route_and_to_no_other_move() -> None:
+    obs, mask = positions(32)
+    net = ruled(before_claims("mini"), mask.shape[1])
+    plain = nets.MLPPolicy(before_claims("mini"), mask.shape[1], [16])
+    nets.start_from(plain, net.state_dict())
+    assert net.reads == ROWS.stop and plain.reads == ROWS.start and net.rule is not None
+    with torch.inference_mode():
+        h = net.features(obs)
+        before, after, counts = plain(obs, mask)[0], net(obs, mask)[0], net.rule.counts(h)
+    assert ((after == nets.MASKED) == ~mask).all()
+    facts, game = obs[:, ROWS].unflatten(1, (net.rule.count, -1)), ttr_rust.Game("mini", 2)
+    claims = 0
+    for seat, action in mask.nonzero().tolist():
+        route = game.decode_action(action).segment
+        adds = 0.0 if route is None else float(facts[seat, route] @ counts[seat])
+        assert float(after[seat, action] - before[seat, action]) == pytest.approx(adds, abs=1e-4)
+        claims += route is not None
+    assert claims > 32
+    # A few of the moves by themselves, as the guess at the other side's tickets asks for them.
+    some = mask.any(0).nonzero()[::3, 0]
+    with torch.inference_mode():
+        torch.testing.assert_close(net.liking(h, obs, some), net.liking(h, obs)[:, some])
+
+
+def test_a_trained_network_gains_the_rule_and_self_play_teaches_it(
+    tmp_path: Path, tiny_checkpoint: Path
+) -> None:
+    cfg = tiny(steps=1024, init=tiny_checkpoint, route_rule=True, lr=0.003)
+    run = Run.create("tiny", asdict(cfg), {}, root=tmp_path)
+    started, old = Trainer(cfg, run), checkpoint.load(tiny_checkpoint)
+    obs, mask = positions(5)
+    for mine, before in zip(started.net(obs, mask), checkpoint.model(old)(obs, mask), strict=True):
+        assert torch.equal(mine, before)
+    started.train()
+    run.close()
+
+    path = run.path / "checkpoints" / "latest.pt"
+    latest = checkpoint.load(path)
+    assert latest["contract"] == contract("mini").to_dict()
+    assert latest["arch"]["kwargs"]["obs_size"] == old["arch"]["kwargs"]["obs_size"]
+    assert latest["model"]["rule.counts.weight"].any(), "it learned something"
+    # It plays from a checkpoint, one position at a time as in a batch.
+    agent, state = LearnedAgent(path), ttr_rust.Game("mini", 2).new_initial_state(3)
+    while not state.is_terminal():
+        seen = torch.tensor(state.observation(state.current_player()))[None]
+        legal = torch.frombuffer(bytearray(state.legal_action_mask()), dtype=torch.uint8).bool()
+        action = agent.act(state)
+        assert action == int(checkpoint.model(latest)(seen, legal[None])[0].argmax())
+        state.step(action)
+
+    # And trains on: in a new run, which need not ask for the rule, and resumed.
+    following = Trainer(
+        replace(cfg, init=str(path), route_rule=False), Run.create("tiny", {}, {}, root=tmp_path)
+    )
+    assert (following.arch, following.contract.to_dict()) == (latest["arch"], latest["contract"])
+    for name, w in following.net.state_dict().items():
+        assert torch.equal(w, latest["model"][name])
+    train(replace(cfg, steps=1200), resume=str(run.path))
+    assert read_metrics(run.path, "update")[-1]["step"] >= 1200
