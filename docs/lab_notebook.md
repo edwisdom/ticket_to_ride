@@ -128,8 +128,10 @@ times at the end (40 games). An early look also takes 2.3 times as long. *What o
 from look-ahead first at every stage, then only below 25 trains, then from the first route on. That last step took 4.4
 million games and left its rating where it was, though it beat its former self 55% of the time. Its lessons were also
 noisier: three in ten were no better than the move they replaced, against one in ten before. Libratus, in poker,
-searched from the third of four betting rounds. The Stratego program guesses and searches before every move. *How it turned out:* a match that looks
-from the first move on is running.
+searched from the third of four betting rounds. The Stratego program guesses and searches before every move. *How it
+turned out:* looking from the first move on wins 59.8% against DeepTTR's network, and starting at 30 trains 59.2%, on
+the same 250 deals: a difference of 0.6 ± 4.2 points. So we keep 30. A gain or loss of up to about 4 points could
+still hide in there.
 
 **Keep look-ahead out of training** (Dec 30). Training plays about 600 games and takes 16 gradient steps a second.
 Looking ahead at every late move would take some 15 seconds of one core for each game, about a thousand times fewer
@@ -574,7 +576,6 @@ read once. The details are in the folder `2026-12-31-ticket-guessing`.
 - How good is the night's agent against a strong person who is taking their time? Two quick games
   with Edwin can't say.
 - Would practice with bigger hands of tickets close the gap to DeepTTR?
-- Does looking ahead from the first move help, or only from about 30 trains on?
 - Would the network play better if it also had to guess the other side's tickets at every position?
 - How much of what look-ahead finds can the network learn to play by itself?
 - Does ours beat DeepTTR's large network when both look ahead? We expect about even. Showing that a 55% win rate is

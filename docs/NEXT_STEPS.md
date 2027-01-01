@@ -140,6 +140,7 @@ I'd try next. It's too slow to train here, so I'd price a rented GPU first and a
 | A mix of training opponents (the style league, Phase 6.1) | DeepTTR trained that way, so it's worth trying if practice alone isn't enough |
 | Guessing your cards as well as your tickets | It's the next most useful guess, and the ticket guess has paid off: 16 more wins in 100 against DeepTTR. I'd still close the ticket gap first |
 | Deleting half of the ticket guess | One half reads only our own network and helps against nobody else. It's worth keeping only if the network is to learn from look-ahead |
+| Looking ahead from the first move | It won 59.8% against DeepTTR's network, and starting at 30 trains won 59.2% on the same deals. No gain we can see, for far more computing |
 | A better guess at your tickets | Knowing DeepTTR's real tickets would win us only about 6 more games in 100 than guessing them does |
 | Memory of past moves | Worth trying once longer training stops helping |
 | More players, other maps | The same recipe should run there. First make sure of this one |
