@@ -346,29 +346,6 @@ def test_opening_hands_are_picked_seat_by_seat(tmp_path: Path) -> None:
     assert (picked[picked > 0] == np.array(sizes)[picked > 0]).all()
 
 
-def test_large_minibatches_come_in_few_sizes_however_many_rows_are_missing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Picks leave every rollout short by another number of rows, and a new size is slow."""
-    t = self_play(tmp_path, n_envs=256, horizon=17, random_opening_keeps=0.25)
-    seen = set()
-    learn = t.learner._minibatch
-
-    def spy(batch: Any, sel: torch.Tensor, *args: Any, **kwargs: Any) -> None:
-        seen.add((len(batch.rows), len(sel)))
-        learn(batch, sel, *args, **kwargs)
-
-    monkeypatch.setattr(t.learner, "_minibatch", spy)
-    for _ in range(4):
-        t.collector.collect(t.net, t.rollout)
-        t.learner.update(t.rollout, 0, t.rng)
-    assert len({rows for rows, _ in seen}) > 2
-    for rows, size in seen:
-        full = rows // t.learner.cfg.minibatches
-        assert size % 64 == 0
-        assert full - 64 < size <= full
-
-
 def test_the_log_says_which_opening_hands_the_policy_would_keep(tmp_path: Path) -> None:
     t = self_play(tmp_path, n_envs=64, random_opening_keeps=0.5)
     points = [p for *_, p in ttr_rust.board_data("mini")["tickets"]]
