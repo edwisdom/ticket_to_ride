@@ -31,7 +31,15 @@ OLDER_SIZE = next(block[3] for block in ttr_rust.obs_spec("mini") if block[0] ==
 QUICK = Settings(histories=8)
 
 
-@pytest.fixture(scope="module", params=["plain", "with a route scorer", "with a route rule"])
+KINDS = [
+    "plain",
+    "with a route scorer",
+    "with a route rule",
+    "with a route scorer and a route rule",
+]
+
+
+@pytest.fixture(scope="module", params=KINDS)
 def net(request: pytest.FixtureRequest) -> nets.MLPPolicy:
     """Of a size of its own, and from before the observation grew: it reads the start of one. Its
     route scorer or route rule, if it has one, reads to the end."""

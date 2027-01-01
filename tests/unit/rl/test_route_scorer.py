@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pytest
@@ -202,10 +203,10 @@ def test_it_can_sit_opposite_a_learner_that_has_none(tmp_path: Path, tiny_checkp
 # -- The route rule ------------------------------------------------------------
 
 
-def ruled(seen: int, actions: int) -> nets.MLPPolicy:
+def ruled(seen: int, actions: int, routes: dict[str, Any] | None = None) -> nets.MLPPolicy:
     """A network whose rule has learned something, if only noise."""
     torch.manual_seed(5)
-    net = nets.MLPPolicy(seen, actions, [16], rule=rule_inputs("mini"))
+    net = nets.MLPPolicy(seen, actions, [16], rule=rule_inputs("mini"), routes=routes)
     assert net.rule is not None
     torch.nn.init.normal_(net.rule.counts.weight)
     return net
@@ -247,10 +248,31 @@ def test_the_rule_adds_as_much_to_all_ways_to_pay_for_a_route_and_to_no_other_mo
         torch.testing.assert_close(net.liking(h, obs, some), net.liking(h, obs)[:, some])
 
 
+def test_the_trunk_learns_what_the_rule_needs_of_it() -> None:
+    obs, mask = positions(6)
+    net = ruled(before_claims("mini"), mask.shape[1])
+    assert net.rule is not None
+    net.rule(net.features(obs), obs).sum().backward()
+    assert all(w.grad is not None and w.grad.any() for w in net.trunk.parameters())
+
+
+def test_the_scorer_weighs_what_the_network_thinks_with_its_rule() -> None:
+    obs, mask = positions(32)
+    routes = {"hidden": 8, **route_inputs("mini", 99)}
+    net = ruled(before_claims("mini"), mask.shape[1], routes=routes)
+    net.routes = scorer()
+    with torch.inference_mode():
+        before = net.liking(net.features(obs), obs).masked_fill(~mask, nets.MASKED)
+        after = net(obs, mask)[0]
+        says = net.added(obs, mask)  # What its lessons teach it by.
+    torch.testing.assert_close((after - before)[mask], says[mask])
+    assert says[mask].any()
+
+
 def test_a_trained_network_gains_the_rule_and_self_play_teaches_it(
     tmp_path: Path, tiny_checkpoint: Path
 ) -> None:
-    cfg = tiny(steps=1024, init=tiny_checkpoint, route_rule=True, lr=0.003)
+    cfg = tiny(steps=1024, init=tiny_checkpoint, route_rule=True, lr=0.003, average=0.5)
     run = Run.create("tiny", asdict(cfg), {}, root=tmp_path)
     started, old = Trainer(cfg, run), checkpoint.load(tiny_checkpoint)
     obs, mask = positions(5)
@@ -263,7 +285,9 @@ def test_a_trained_network_gains_the_rule_and_self_play_teaches_it(
     latest = checkpoint.load(path)
     assert latest["contract"] == contract("mini").to_dict()
     assert latest["arch"]["kwargs"]["obs_size"] == old["arch"]["kwargs"]["obs_size"]
-    assert latest["model"]["rule.counts.weight"].any(), "it learned something"
+    plays, learns = (latest[of]["rule.counts.weight"] for of in ("model", "learner"))
+    assert learns.any(), "it learned something"
+    assert plays.any() and not torch.equal(plays, learns), "what plays is an average, of it too"
     # It plays from a checkpoint, one position at a time as in a batch.
     agent, state = LearnedAgent(path), ttr_rust.Game("mini", 2).new_initial_state(3)
     while not state.is_terminal():
@@ -280,5 +304,11 @@ def test_a_trained_network_gains_the_rule_and_self_play_teaches_it(
     assert (following.arch, following.contract.to_dict()) == (latest["arch"], latest["contract"])
     for name, w in following.net.state_dict().items():
         assert torch.equal(w, latest["model"][name])
-    train(replace(cfg, steps=1200), resume=str(run.path))
+    again = Run.open(run.path)
+    resumed = Trainer(replace(cfg, steps=1200), again, resume=True)
+    for net, of in ((resumed.net, "learner"), (resumed.playing, "model")):
+        for name, w in net.state_dict().items():
+            assert torch.equal(w, latest[of][name])
+    resumed.train()
+    again.close()
     assert read_metrics(run.path, "update")[-1]["step"] >= 1200
