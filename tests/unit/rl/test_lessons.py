@@ -36,7 +36,8 @@ def net() -> nets.MLPPolicy:
 
 
 def maker(**changes: Any) -> lessons.Lessons:
-    return lessons.Lessons("mini", "cpu", **({"seed": 1, "tries": (3, 2)} | changes))
+    given: dict[str, Any] = {"seed": 1, "tries": (3, 2)} | changes
+    return lessons.Lessons("mini", "cpu", **given)
 
 
 def positions(n: int, seed: int = 0) -> list[ttr_rust.State]:
