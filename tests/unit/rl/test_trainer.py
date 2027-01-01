@@ -4,6 +4,7 @@ every opponent mode -- on mini, on the CPU, in seconds."""
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -84,6 +85,15 @@ def test_resume_continues_the_same_run(tmp_path: Path) -> None:
     assert resumed["progress/updates"] == before[-1]["progress/updates"] + 1
     assert resumed["progress/games"] >= before[-1]["progress/games"]
     assert json.loads((path / "manifest.json").read_text())["resumes"]
+
+
+def test_a_run_resumes_when_files_of_its_past_are_gone(tmp_path: Path) -> None:
+    """As after a crash: the last checkpoint still names snapshots that were deleted since."""
+    cfg = tiny(steps=256, opponents="league", league_self=1.0, league_past=0.0, eval_every=0)
+    path = train(cfg, root=tmp_path)
+    shutil.rmtree(path / "checkpoints" / "pool")
+    train(replace(cfg, steps=512), resume=str(path))
+    assert read_metrics(path, "update")[-1]["step"] >= 512
 
 
 def test_a_stop_file_ends_a_run_cleanly(tmp_path: Path) -> None:

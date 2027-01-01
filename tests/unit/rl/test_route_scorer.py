@@ -192,3 +192,6 @@ def test_it_can_sit_opposite_a_learner_that_has_none(tmp_path: Path, tiny_checkp
         assert trainer.rollout.obs.shape[-1] == seen, "as much as either of them reads"
     path = train(tiny(steps=512, opponents=f"frozen:{opponent}"), root=tmp_path)
     assert any("games/vs_target/score" in row for row in read_metrics(path, "games"))
+    league = tiny(steps=128, opponents="league", population=opponent)
+    trainer = Trainer(league, Run.create("tiny", {}, {}, root=tmp_path))
+    assert trainer.rollout.obs.shape[-1] == ROWS.stop, "a population too"

@@ -49,7 +49,7 @@ version 3 runs about a sixth slower than version 2. Version 4 adds what every cl
 which takes twice as long as all the rest. A network that does not read it trains and looks ahead
 without.
 
-On an M2 Max. 407 Rust tests (and 8 `#[ignore]`d sweeps) and 327 Python tests; ttr-core line
+On an M2 Max. 407 Rust tests (and 8 `#[ignore]`d sweeps) and 328 Python tests; ttr-core line
 coverage 96%.
 
 Seven scripted agents, H0–H6, rated over 21,000 paired games in a few seconds. **H3 is the

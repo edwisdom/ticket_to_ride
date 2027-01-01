@@ -181,7 +181,8 @@ class TrainConfig:
     #: are in by then are played on to the end with many different moves, and the route scorer
     #: learns from how each of them did. 0: off, and a scorer stays as it was.
     lessons: int = 0
-    #: What a step of 1 in a logit says a move is worth, in wins (`lessons.loss`).
+    #: What a step of 1 in a logit says a move is worth, in wins (`lessons.loss`). With half of it
+    #: the scorer comes to add twice as much.
     lesson_scale: float = 0.005
     #: After every rollout the scorer takes one step, of its own size, on this many of the newest
     #: lessons. So `lesson_rows / lessons` is how often it learns from each.
@@ -1160,8 +1161,9 @@ class Trainer:
             raise ValueError("ticket_bonus needs ticket_shaping > 0 and scripted opponents")
         self.league.refresh()
         # As long an observation as any player reads. The trainer itself looks at nothing from the
-        # claims on.
-        theirs = [checkpoint.load(m.path)["contract"]["obs_size"] for m in self.league.pool]
+        # claims on. The run's own snapshots read what it reads, and may be gone by now.
+        others = [m for m in self.league.pool if m.permanent or cfg.opponents != "league"]
+        theirs = [checkpoint.load(m.path)["contract"]["obs_size"] for m in others]
         size = width(cfg.map, max([self.net.reads, *theirs]))
         self.collector = Collector(cfg, self.env, self.league, size, self.device)
         self.rollout = Rollout(cfg, self.env, size, self.device)
