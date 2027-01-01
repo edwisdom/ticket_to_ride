@@ -8,15 +8,15 @@
 //! good at.
 //!
 //! Nothing hidden is read. The others' tickets are any that the seat does not hold itself, each
-//! counted by how much of its way its owner has laid.
+//! counted by how much shorter its way is by now than on an empty board.
 
 use crate::board::{Board, MAX_SEGMENTS};
 use crate::graph::{Distances, all_pairs, crossing_costs, detours};
 use crate::state::State;
 
-/// The others' tickets are counted this many times over: all of them, those with at least a
-/// quarter of their way laid, a half, three quarters. The more is laid, the likelier it is that
-/// the owner of the track holds the ticket.
+/// The others' tickets are counted this many times over: all of them, then those whose way has
+/// become at least a quarter, a half and three quarters shorter than it is on an empty board. The
+/// shorter it has become, the likelier it is that the owner of the track holds the ticket.
 pub const LAID: usize = 4;
 
 /// A way round that is longer than this counts as this long, and so does none at all.

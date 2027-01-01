@@ -91,11 +91,11 @@ unsafe fn writable_observations<'a>(
     let have = buf.item_count();
     if ttr_core::obs::width(map, rows, have).is_none() {
         let spec = ttr_core::obs::spec_for(map);
+        let claims = spec.block("claims").expect("every board has the block");
         return Err(PyValueError::new_err(format!(
-            "observation buffer holds {have} items, need {rows} rows of {}, or of {:?} without \
+            "observation buffer holds {have} items, need {rows} rows of {}, or of {} without \
              the claims",
-            spec.size,
-            spec.block("claims").map(|block| block.offset)
+            spec.size, claims.offset
         )));
     }
     // SAFETY: the caller's.

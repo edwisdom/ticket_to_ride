@@ -571,18 +571,19 @@ pub const FEATURE_SPEC: &[BlockDef] = &[
                 "detour",
                 Fixed(LAID),
                 Ratio,
-                "What it would cost the others. Over each of them and every ticket I do not hold \
-                 that it may still finish: the trains it takes to go round this segment, 6 if \
-                 there is no shorter way or none, times the ticket's points, added up. Once for \
-                 all those tickets, then for those with at least a quarter, a half and three \
-                 quarters of the way laid.",
+                "What it would cost the others, whatever turns are left. Over each of them and every \
+                 ticket I do not hold that it still needs, and has the trains for: the trains it \
+                 takes to go round this segment, 6 if there is no shorter way or none, times the \
+                 ticket's points, added up. Once for all those tickets, then for those whose way \
+                 has become at least a quarter, a half and three quarters shorter than it is on an \
+                 empty board.",
             ),
             f(
                 "cuts_off",
                 Fixed(LAID),
                 Ratio,
                 "Points of those of these tickets that they would then not have the trains for, \
-                 by how much is laid in the same way.",
+                 counted four times in the same way.",
             ),
             f(
                 "meets",
@@ -595,7 +596,8 @@ pub const FEATURE_SPEC: &[BlockDef] = &[
                 "joins",
                 Fixed(1),
                 Flag,
-                "Another seat could join two pieces of its track with it, and has the trains.",
+                "It would join two pieces of another seat's track, and that seat has the trains \
+                 for it.",
             ),
         ],
     },

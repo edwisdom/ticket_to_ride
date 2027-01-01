@@ -9,6 +9,7 @@ examine_globs = [
     "crates/ttr-core/src/scoring.rs",
     "crates/ttr-core/src/graph.rs",
     "crates/ttr-core/src/obs.rs",
+    "crates/ttr-core/src/claims.rs",
 ]
 test_package = ["ttr-core"]
 
