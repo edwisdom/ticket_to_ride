@@ -21,7 +21,7 @@ from pathlib import Path
 
 import ttr_rust
 
-from ticket_to_ride.agents.registry import Explained
+from ticket_to_ride.agents.registry import Explained, TicketGuess
 from ticket_to_ride.ui.web import protocol as p
 
 #: `seg_owner` sentinels (crates/ttr-core/src/config.rs).
@@ -406,4 +406,13 @@ def explanation(
             )
             for c in e.candidates
         ],
+    )
+
+
+def ticket_guess(guess: TicketGuess) -> p.TicketGuess:
+    """What a bot took the other side's tickets to be. For reviews only (`p.TicketGuess`)."""
+    return p.TicketGuess(
+        chances=None if guess.chances is None else [round(c, 4) for c in guess.chances],
+        used=guess.used,
+        from_trains=guess.from_trains,
     )

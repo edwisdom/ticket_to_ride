@@ -4,16 +4,21 @@
 equals its view of `resample_from_infoset(seat)` of that state -- which keeps everything the
 seat can see and redeals everything it cannot (opponents' blind-drawn cards, their tickets
 and open offer, both decks). A view that read any of it would differ.
+
+A bot's guess at the other side's tickets gives away its own, and no message but a review has
+room for one.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from collections import Counter
 
 import pytest
 import ttr_rust
 
+from ticket_to_ride.ui.web import protocol as p
 from ticket_to_ride.ui.web import views
 
 #: Per map, PLAN.md §14.2's floor; each is checked from both seats.
@@ -96,3 +101,20 @@ def test_the_log_tells_a_seat_only_what_it_saw(map_name: str) -> None:
                         == json.loads(mine.model_dump_json())["action"]
                     )
     assert hidden_kinds > 100
+
+
+def test_only_a_review_has_room_for_a_bots_guess() -> None:
+    """Everything the server sends is one of these types, and they refuse fields they do not
+    name. (`test_lookahead.py` listens in on a game played against a bot that guesses.)"""
+    schema = p.json_schema()["$defs"]
+
+    def within(name: str, seen: set[str]) -> set[str]:
+        if name not in seen:
+            seen.add(name)
+            for inner in re.findall(r"#/\$defs/(\w+)", json.dumps(schema[name])):
+                within(inner, seen)
+        return seen
+
+    carriers = {m.__name__ for m in p.TOP_LEVEL if "TicketGuess" in within(m.__name__, set())}
+    assert carriers == {"Review"}
+    assert all(d["additionalProperties"] is False for d in schema.values() if "properties" in d)

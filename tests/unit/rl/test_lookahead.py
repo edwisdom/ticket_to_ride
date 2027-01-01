@@ -6,9 +6,11 @@ tested is the machinery, not the strength.
 
 from __future__ import annotations
 
+import json
 import random
 from collections import Counter
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pytest
@@ -21,9 +23,12 @@ from ticket_to_ride.agents.registry import parse_spec  # noqa: E402 -- after the
 from ticket_to_ride.eval.lockstep import play_lineup  # noqa: E402
 from ticket_to_ride.rl import lookahead, ticket_net  # noqa: E402
 from ticket_to_ride.rl.agent import LearnedAgent  # noqa: E402
-from ticket_to_ride.rl.guess import Settings  # noqa: E402
+from ticket_to_ride.rl.guess import Guess, Settings  # noqa: E402
 from ticket_to_ride.rl.lookahead import LookAheadAgent, Rule  # noqa: E402
 from ticket_to_ride.ui.web import glossary  # noqa: E402
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 QUICK = Rule(trains=12, screen=2, deals=6, guess=Settings(histories=4))
 
@@ -298,40 +303,148 @@ def test_the_panel_rates_it(tiny_checkpoint: Path, monkeypatch: pytest.MonkeyPat
         assert f" {agent}: " in result.output and "h6" in result.output
 
 
+def _server(checkpoint: Path, root: Path, *seeds: int) -> TestClient:
+    """The web server with a checkpoint to play against, looking ahead and alone. Another one over
+    the same folder is a restart."""
+    from fastapi.testclient import TestClient  # noqa: PLC0415 -- the web extra
+    from web_rig import Seeds  # noqa: PLC0415
+
+    from ticket_to_ride.ui.web.app import create_app  # noqa: PLC0415
+
+    return TestClient(
+        create_app(
+            db=root / "play.db",
+            results=None,
+            opponents=[f"look:{checkpoint}", f"ppo:{checkpoint}"],
+            seed=Seeds(*seeds) if seeds else None,
+            resamples=50,
+            static=root / "no-client-built",
+        )
+    )
+
+
 @pytest.mark.usefixtures("quick")
 def test_the_server_seats_it_rebuilds_its_games_and_reviews_them(
     tiny_checkpoint: Path, tmp_path: Path
 ) -> None:
     """A person plays it across a server restart, which asks it for every past move again; the
     review asks once more, for its reasons."""
-    from fastapi.testclient import TestClient  # noqa: PLC0415 -- the web extra
-    from web_rig import new_game, new_player, play_out  # noqa: PLC0415
-
-    from ticket_to_ride.ui.web.app import create_app  # noqa: PLC0415
+    from web_rig import new_game, new_player, play_out  # noqa: PLC0415 -- the web extra
 
     spec = f"look:{tiny_checkpoint}"
-
-    def server() -> TestClient:
-        return TestClient(
-            create_app(
-                db=tmp_path / "play.db",
-                results=None,
-                opponents=[spec, f"ppo:{tiny_checkpoint}"],
-                resamples=50,
-                static=tmp_path / "no-client-built",
-            )
-        )
-
     rng = random.Random(1)
-    with server() as client:
+    with _server(tiny_checkpoint, tmp_path) as client:
         agents = {agent["spec"]: agent for agent in client.get("/api/agents").json()}
         assert agents[spec]["name"] == "PPO + look-ahead (tiny)" and agents[spec]["description"]
         assert len({agent["name"] for agent in agents.values()}) == 2
         game = new_game(client, new_player(client), "mini", spec, rated=False, seat=0)["id"]
         play_out(client, game, rng, stop_after=60)
-    with server() as client:
+    with _server(tiny_checkpoint, tmp_path) as client:
         assert play_out(client, game, rng).over is not None
         review = client.get(f"/api/games/{game}/review").json()
     explained = [ply["explanation"] for ply in review["plies"] if ply["explanation"]]
     assert explained and all(e["tier"] == "look" and e["agent"] == spec for e in explained)
     assert any(e["rule"] in glossary.RULES for e in explained)
+
+
+@pytest.mark.usefixtures("quick")
+def test_a_review_shows_the_very_guess_it_played_by(
+    tiny_checkpoint: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each guess is noted down as it plays, and again worked out from the saved moves, by a server
+    that has started anew. At its other moves the review has a guess too, and says it used none."""
+    from web_rig import new_game, new_player, play_out  # noqa: PLC0415 -- the web extra
+
+    spec, make = f"look:{tiny_checkpoint}", Guess.__call__
+    tickets = range(len(ttr_rust.board_data("mini")["tickets"]))
+    noted: list[list[float] | None] = []  # How likely each ticket was.
+    by_luck = [0.0]  # How far from that it would have been by other random numbers.
+
+    def note(
+        self: Guess, record: ttr_rust.Record, rng: ttr_rust.Rng
+    ) -> tuple[np.ndarray, np.ndarray] | None:
+        made = make(self, record, rng)
+        if made is None:
+            noted.append(None)
+            return None
+        other = make(self, record, ttr_rust.Rng.stream(0, "other"))
+        assert other is not None
+        held = [made[0] >> ticket & 1 for ticket in tickets]
+        noted.append([float(made[1] @ hands) for hands in held])
+        by_luck.extend(abs(float((made[1] - other[1]) @ hands)) for hands in held)
+        return made
+
+    games = []
+    with _server(tiny_checkpoint, tmp_path, 11, 12) as client, monkeypatch.context() as patch:
+        patch.setattr(Guess, "__call__", note)
+        for seat in (0, 1):
+            game = new_game(client, new_player(client), "mini", spec, rated=False, seat=seat)["id"]
+            noted.clear()  # The server asks who its bots are, and they try out a few positions.
+            # It deals at random only for a side that still holds what it kept at the opening.
+            play_out(client, game, random.Random(seat), more_tickets=seat == 0)
+            games.append((game, noted.copy()))
+
+    seen = Counter[str]()
+    with _server(tiny_checkpoint, tmp_path) as client:
+        reviews = [client.get(f"/api/games/{game}/review").json() for game, _ in games]
+    for review, (_, in_play) in zip(reviews, games, strict=True):
+        before = review["initial"]
+        played_by = iter(in_play)
+        for ply in review["plies"]:
+            seats, guess, bot = before["seats"], ply["guess"], ply["entry"]["seat"]
+            before = ply["view"]
+            assert (guess is not None) == (ply["explanation"] is not None)
+            if guess is None:
+                continue
+            assert guess["from_trains"] == 6
+            assert guess["used"] == (min(seat["trains"] for seat in seats) <= 6)
+            if ply["explanation"]["rule"]:  # It looked ahead.
+                chances = next(played_by)
+                assert guess["chances"] == (chances and pytest.approx(chances, abs=1e-4))
+                seen["used"] += chances is not None
+            held = len(seats[1 - bot]["tickets"])
+            if guess["chances"] is None:
+                assert not 1 < held <= ttr_rust.LISTED
+            else:
+                # As many as the other side holds, and none of its own.
+                assert sum(guess["chances"]) == pytest.approx(held, abs=1e-2)
+                assert not any(guess["chances"][t["ticket"]] for t in seats[bot]["tickets"])
+                seen["not used"] += not guess["used"]
+        assert next(played_by, "no more") == "no more"
+    # Guard the guard: it made guesses of both kinds, and by other random numbers they would differ.
+    assert seen["used"] > 5 and seen["not used"] > 5 and max(by_luck) > 5e-4, (seen, max(by_luck))
+
+
+@pytest.mark.usefixtures("quick")
+def test_a_game_still_being_played_never_tells_its_guess(
+    tiny_checkpoint: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It rules out the tickets the bot holds itself. Before the end nobody is sent one, neither who
+    plays nor who watches, and the server does not even ask."""
+    from web_rig import new_game, new_player, play_out  # noqa: PLC0415 -- the web extra
+
+    spec, with_guess = f"look:{tiny_checkpoint}", LookAheadAgent.explain_with_guess
+    asked = []
+
+    def ask(self: LookAheadAgent, state: ttr_rust.State, top_k: int) -> object:
+        asked.append(state)
+        return with_guess(self, state, top_k)
+
+    monkeypatch.setattr(LookAheadAgent, "explain_with_guess", ask)
+    with _server(tiny_checkpoint, tmp_path, 13, 14) as client:
+        player = new_player(client)
+        played = new_game(client, player, "mini", spec, rated=False, seat=0)["id"]
+        bots = {"mode": "spectate", "map": "mini", "agents": [spec, f"ppo:{tiny_checkpoint}"]}
+        watched = client.post("/api/games", json=bots).json()["id"]
+        sent = play_out(client, played, random.Random(2), stop_after=15).messages
+        refused = client.get(f"/api/games/{played}/review")
+        assert refused.status_code == 409
+        paths = (f"games/{played}", f"games?player_id={player}", f"players/{player}", "agents")
+        sent += [refused.text, *(client.get(f"/api/{path}").text for path in paths)]
+        for game in (played, watched):
+            sent += play_out(client, game, random.Random(3)).messages
+            assert json.loads(sent[-1])["type"] == "over"
+        assert not asked and not any('"guess"' in text or '"chances"' in text for text in sent)
+        # Guard the guard: once the game is over its review asks, and tells.
+        review = client.get(f"/api/games/{played}/review").text
+        assert len(asked) > 10 and '"guess":{"chances":[' in review

@@ -528,10 +528,28 @@ class ClientMessage(RootModel[Annotated[Act, Field(discriminator="type")]]):
 # ---------------------------------------------------------------------------
 
 
+class TicketGuess(Model):
+    """What a bot took the other side's tickets to be as it chose a move, worked out again from
+    the moves. It rules out the tickets the bot holds itself, and so gives them away: only a
+    review carries one, never a game that is still being played."""
+
+    chances: list[float] | None = Field(
+        description="Per ticket, how likely the other side is to hold it. null when the bot had "
+        "no guess: the other side had not chosen yet, or held too many tickets."
+    )
+    used: bool = Field(
+        description="Whether the bot was looking ahead by now, which is all it guesses for."
+    )
+    from_trains: int = Field(
+        description="It looks ahead once a seat is down to this many train pieces."
+    )
+
+
 class ReviewPly(Model):
     entry: LogEntry
     view: View
     explanation: Explanation | None
+    guess: TicketGuess | None = Field(description="null unless a bot moved that guesses tickets.")
     think_ms: int
 
 

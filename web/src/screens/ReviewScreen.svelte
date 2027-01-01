@@ -1,6 +1,7 @@
 <!--
   A finished game, move by move, with everything revealed: every hand, every ticket, the
-  deck's composition, and at each bot decision its reasoning, recomputed by the server.
+  deck's composition, and at each bot decision its reasoning, recomputed by the server. So is what
+  a bot that guesses at the other side's tickets took them to be.
 -->
 <script lang="ts">
   import { untrack } from 'svelte';
@@ -12,9 +13,11 @@
   import CardChips from '../cards/CardChips.svelte';
   import TrainCard from '../cards/TrainCard.svelte';
   import GameLog from '../game/GameLog.svelte';
+  import { lastGuess } from '../game/guess';
   import Reasoning from '../game/Reasoning.svelte';
   import ScoreSheet from '../game/ScoreSheet.svelte';
   import SeatPanel from '../game/SeatPanel.svelte';
+  import TicketGuess from '../game/TicketGuess.svelte';
   import { MAP_NAMES, versus } from '../format';
   import { href } from '../router';
 
@@ -49,7 +52,13 @@
   const log = $derived(review ? review.plies.slice(0, at).map((p) => p.entry) : []);
   const closed = $derived(model && view ? model.segments.map((s) => view.closed.includes(s.index)) : []);
   const recent = $derived(ply?.entry.action.kind === 'claim' ? ply.entry.action.segment : null);
+  const guessed = $derived(review ? lastGuess(review.plies, at) : null);
   const name = (seat: number) => review?.game.seats.find((s) => s.seat === seat)?.player.name ?? `Seat ${seat + 1}`;
+  /** A seat in a sentence. In a game that someone played there are only you and the bot. */
+  const who = (seat: number) => {
+    const mine = review?.game.human_seat ?? null;
+    return mine === null ? name(seat) : seat === mine ? 'you' : 'the bot';
+  };
 
   const go = (n: number) => (at = Math.max(0, Math.min(total, n)));
   /** The next or previous decision by a bot, to step through the reasoning. */
@@ -78,7 +87,7 @@
 {:else if !review || !model || !view}
   <p class="notice">Unrolling the game…</p>
 {:else}
-  <div class="review">
+  <div class="review" style="--aspect: {model.layout.size[0] / model.layout.size[1]}">
     <div class="status">
       <strong>{MAP_NAMES[review.game.map]} · {versus(review.game)}</strong>
       <button class="ctl" onclick={() => go(0)} title="The deal (Home)">⏮</button>
@@ -91,7 +100,7 @@
       <span class="where">{at === 0 ? 'The deal' : at === total ? 'The end' : `Move ${at} of ${total}`}</span>
     </div>
 
-    <div class="board-area" style="--aspect: {model.layout.size[0] / model.layout.size[1]}">
+    <div class="board-area">
       <div class="board-fit">
         <Board {model} owner={view.owners} {closed} scores={view.seats.map((s) => s.score)} highlight={pointing ?? []} {recent} />
       </div>
@@ -106,6 +115,7 @@
     </div>
 
     <aside class="side">
+      {#if guessed}<TicketGuess {model} {guessed} {who} onpoint={(c) => (pointing = c)} />{/if}
       {#if ply && !ply.explanation}<p class="move">{ply.entry.text}</p>{/if}
       {#if ply?.explanation}
         <Reasoning explanation={ply.explanation} entry={ply.entry} thinkMs={ply.think_ms} {glossary} playerName={name(ply.entry.seat)} />
@@ -159,6 +169,15 @@
     padding: 10px 12px 12px;
     height: calc(100vh - 44px);
   }
+  /* In a tall window the map takes all of its width and the panels go under it, as they do in a game
+     that is played. */
+  @media (max-aspect-ratio: 21/20), (max-width: 760px) and (max-aspect-ratio: 5/4) {
+    .review {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: auto minmax(0, calc((100vw - 24px) / var(--aspect))) minmax(min(400px, 45vh), 1fr);
+      grid-template-areas: 'status' 'board' 'side';
+    }
+  }
   .status {
     grid-area: status;
     display: flex;
@@ -182,6 +201,24 @@
     min-width: 110px;
     text-align: right;
     font-variant-numeric: tabular-nums;
+  }
+  /* On a phone: whose game and which move, then the slider, then the buttons. */
+  @media (max-width: 680px) {
+    .status {
+      flex-wrap: wrap;
+      justify-content: space-between;
+    }
+    .status strong {
+      flex: 1;
+    }
+    .status strong,
+    .where {
+      order: -2;
+    }
+    .status input[type='range'] {
+      order: -1;
+      flex-basis: 100%;
+    }
   }
   .board-area {
     grid-area: board;

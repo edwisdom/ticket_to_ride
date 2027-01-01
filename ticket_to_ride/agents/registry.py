@@ -27,7 +27,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 import ttr_rust
 
@@ -120,6 +120,27 @@ class Bot(Protocol):
     def begin_game(self, seat: int, game_id: int) -> None: ...
     def act(self, state: ttr_rust.State) -> int: ...
     def explain(self, state: ttr_rust.State, top_k: int = 8) -> Explained: ...
+
+
+class TicketGuess(Protocol):
+    """What a bot took the other side's tickets to be (`rl/lookahead.py`'s `TicketGuess`)."""
+
+    @property
+    def chances(self) -> list[float] | None: ...
+    @property
+    def used(self) -> bool: ...
+    @property
+    def from_trains(self) -> int: ...
+
+
+@runtime_checkable
+class GuessesTickets(Protocol):
+    """A bot that works out the other side's tickets from its play. What it takes them to be rules
+    out the tickets it holds itself, so only the review of a finished game may ask."""
+
+    def explain_with_guess(
+        self, state: ttr_rust.State, top_k: int = 8
+    ) -> tuple[Explained, TicketGuess]: ...
 
 
 @dataclass(frozen=True)

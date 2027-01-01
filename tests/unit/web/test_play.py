@@ -296,6 +296,7 @@ def test_review_waits_for_the_end_and_explains_every_bot_decision(client: TestCl
     for ply in review["plies"]:
         bot = ply["entry"]["seat"] == 1
         assert (ply["explanation"] is not None) == bot
+        assert ply["guess"] is None, "the heuristics do not guess at tickets"
         assert ply["view"]["viewer"] is None
         if bot:
             explanation = ply["explanation"]

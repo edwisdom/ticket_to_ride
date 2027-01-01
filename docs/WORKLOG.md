@@ -59,6 +59,49 @@ in 54% of its games.
 
 ---
 
+## 2027-01-01 — The review shows what the bot thought you held
+
+The best bot works out which tickets the other side holds, and nobody could see it. Edwin asked for it in the
+review of a finished game. At every move there is now a panel, "What the bot thought you held": the likeliest
+tickets with their chances and small maps, the ones really held marked, and a held one the bot missed with the
+chance it gave that. Between the bot's moves the last guess stays. Until a side is down to 30 train pieces the
+panel says that the bot wasn't using its guess yet.
+
+**What it shows in the two saved games.** While you lay no track the bot knows nothing: each of your tickets
+gets 8 or 9%, like many others. Then it learns fast.
+
+| chance given to a ticket you held | first track | using it from here | near the end |
+| --- | --- | --- | --- |
+| game 1: Los Angeles – Seattle | 25% (move 56) | 82% (move 69) | 67% (move 112) |
+| game 1: Calgary – Salt Lake City | 12% | 18% | 40% |
+| game 1: Houston – Winnipeg, drawn at move 75 | | 4% (move 79) | 80% |
+| game 2: Oklahoma City – Sault St. Marie | 10% (move 55) | 66% (move 64) | 81% (move 105) |
+| game 2: Denver – Pittsburgh | 10% | 30% | 85% |
+
+- **It is the guess the bot played by.** A look hands over the guess it dealt its playouts by
+  (`explain_with_guess` in `rl/lookahead.py`), and the review works it out again from the saved moves, so old
+  games have it too. A test notes every guess during play, restarts the server and compares. Other random
+  numbers would fail it.
+- **Only a finished game has it.** The guess rules out the tickets the bot holds itself, so in a running game it
+  would give those away. It is on `ReviewPly`, and no other message has a field for it. Tests search everything
+  that is sent while a game is played or watched, and check that the server doesn't even ask.
+- **It costs the big map nothing.** That is as large as before at every size. What was at the top of the side
+  column starts 243 pixels lower.
+- **The bot plays as before.** Both games open, which takes the same identity and the same answer at each of
+  the bot's moves, and apart from the guess the reviews are the same as the old ones.
+- **Opening a review takes 12 to 16% more work.** That is by processor time in the two games, with every third
+  of the bot's moves asked both ways. All of it is the guesses before 30 trains, which play never needed. The later
+  ones are free, because the look makes them anyway. At the 0.19 s that a look takes on a quiet laptop it comes
+  to about a second a game. That is an estimate: the laptop was too busy to time it by the clock.
+
+**Also mended:** a ticket pointed at when its panel went away left the map dimmed.
+
+**On a phone the review had no map.** It was squeezed to nothing beside the panels, and the page was 649 pixels
+wide on a screen of 375. In a tall window the map now takes the full width with the panels under it, as in a game
+that is being played: 351 × 238 on that phone, and 706 × 478 in a window of 768 × 1024, where it was 314 × 213.
+
+---
+
 ## 2026-12-31 — The agent guesses the other side's tickets, and learns for a second night
 
 Look-ahead used to imagine random tickets for the other side. It now guesses them from the track that
