@@ -76,6 +76,11 @@ MAIN = PHASES.index("main")
 #: The phases in which a seat chooses which tickets to keep: of the opening deal, and of a draw.
 OPENING, KEEP = PHASES.index("initial_keep"), PHASES.index("keep")
 
+#: Large minibatches are cut to a multiple of this many rows. Choices made for the learner leave
+#: each rollout a few rows short, never the same number, and Apple's graphics chips compile their
+#: programs anew for every size they meet: uncut, that took an eighth of the training speed.
+ROWS = 64
+
 #: Training game seeds start at a multiple of this, clear of the evaluation decks.
 TRAIN_SEEDS = 10_000_000_000
 
@@ -788,6 +793,8 @@ class Learner:
         stats |= {"train/lr": lr, "train/entropy_coef": ent_coef}
         m = len(batch.rows)
         size = max(1, m // cfg.minibatches)
+        if size >= 16 * ROWS:
+            size -= size % ROWS
         diag = Diagnostics(self.device)
         for epoch in range(cfg.epochs):
             order = torch.from_numpy(rng.permutation(m)).to(self.device)
