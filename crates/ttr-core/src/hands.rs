@@ -246,7 +246,7 @@ fn pick(drawn: &[Blind], fits: impl Fn(&Blind) -> bool, rng: &mut Pcg32) -> Opti
 ///
 /// # Panics
 /// For a choice of tickets: it saw its offer, and a record has none. And if a buffer has the
-/// wrong size.
+/// wrong size: the rows of `obs` may leave out the `claims` ([`obs::width`]).
 pub fn encode_decision(
     record: &Record,
     i: usize,
@@ -313,8 +313,7 @@ fn encode_rows(
     rows: usize,
     change: impl Fn(&mut State, usize) + Sync,
 ) {
-    let size = obs::observation_size(base);
-    assert_eq!(out.len(), rows * size);
+    let size = obs::width(base.board.name, rows, out.len()).expect("a buffer that fits");
     out.par_chunks_mut(size).enumerate().for_each_init(
         || (base.clone(), obs::EncoderCache::new()),
         |(state, cache), (row, slot)| {

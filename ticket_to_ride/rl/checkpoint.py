@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 import torch
-from torch import nn
 
 from ticket_to_ride.rl import nets
 from ticket_to_ride.rl.encode import Contract, leading
@@ -57,7 +56,7 @@ def load(path: str | Path, map_location: str = "cpu") -> dict[str, Any]:
     return payload
 
 
-def model(payload: dict[str, Any], device: str = "cpu") -> nn.Module:
+def model(payload: dict[str, Any], device: str = "cpu") -> nets.MLPPolicy:
     """The network a loaded checkpoint describes, weights in, in eval mode."""
     net = nets.build(payload["arch"])
     net.load_state_dict(payload["model"])

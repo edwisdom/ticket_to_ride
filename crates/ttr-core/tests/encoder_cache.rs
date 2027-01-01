@@ -10,14 +10,18 @@
 //! longer networks), and every few positions encode for each seat rather than only the one
 //! to act, as `observe_seat` does. One cache serves a run of consecutive games, so entries
 //! left over from the previous game -- on another board, another seat count -- meet the
-//! next one's positions, as they do in a `VecEnv` after `auto_reset`.
+//! next one's positions, as they do in a `VecEnv` after `auto_reset`. And it serves whole
+//! observations, ones without their `claims` and a seat's secrets alone, in turn.
 
 mod common;
 
 use common::{all_configs, game, policy};
 use rayon::prelude::*;
 use ttr_core::heuristic::{Heuristic, HeuristicParams, Tier};
-use ttr_core::obs::{EncoderCache, encode, encode_cached, observation_size};
+use ttr_core::obs::{
+    EncoderCache, encode, encode_cached, encode_private_cached, observation_size, private_range,
+    spec_for,
+};
 use ttr_core::state::Game;
 
 /// Every fifth game is H3 self-play; the rest are uniformly random.
@@ -80,8 +84,10 @@ fn play(game: &Game, seed: u64, cache: &mut EncoderCache) {
             })
             .collect()
     });
-    let size = observation_size(&state);
-    let (mut cached, mut fresh) = (vec![0.0f32; size], vec![0.0f32; size]);
+    let map = state.board.name;
+    let whole = observation_size(&state);
+    let short = spec_for(map).block("claims").expect("a block").offset;
+    let (mut cached, mut fresh) = (vec![0.0f32; whole], vec![0.0f32; whole]);
     let mut position = 0;
     while !state.is_terminal() {
         let to_act = usize::from(state.current_player());
@@ -91,9 +97,25 @@ fn play(game: &Game, seed: u64, cache: &mut EncoderCache) {
             to_act..to_act + 1
         };
         for seat in seats {
-            encode_cached(&state, seat, &mut cached, cache);
             encode(&state, seat, &mut fresh);
-            if let Some(i) = (0..size).find(|&i| cached[i].to_bits() != fresh[i].to_bits()) {
+            // What the cache first holds of a position must do for whatever is asked of it next.
+            let wanted = match (position + seat) % 4 {
+                0 => {
+                    encode_private_cached(&state, seat, &mut cached, cache);
+                    private_range(map)
+                }
+                1 | 2 => {
+                    encode_cached(&state, seat, &mut cached[..short], cache);
+                    0..short
+                }
+                _ => 0..0,
+            };
+            let differs = |i: &usize| cached[*i].to_bits() != fresh[*i].to_bits();
+            let first = wanted.clone().find(differs).or_else(|| {
+                encode_cached(&state, seat, &mut cached, cache);
+                (0..whole).find(|&i| cached[i].to_bits() != fresh[i].to_bits())
+            });
+            if let Some(i) = first {
                 panic!(
                     "{} {n}P seed {seed}, position {position}, seat {seat}: slot {i} is {} \
                      cached and {} recomputed",

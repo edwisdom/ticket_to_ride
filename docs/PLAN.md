@@ -446,6 +446,7 @@ in TTR. It gives a free N× data multiplier and lets one net play any seat.
 | Tickets on offer ×3 *(`OBS_VERSION` 3)* | to the seat choosing only: which ticket, points, connected, `is_dead`, `remaining_cost` + thermometer |
 | Keeps ×7 *(`OBS_VERSION` 3)* | per subset of the offer: points, cheapest tree with my open tickets, my trains less that |
 | Public *(`OBS_VERSION` 3)* | my longest chain, my own `certain[c]` (9), pass streak, turn index unclipped |
+| Claims ×100 *(`OBS_VERSION` 4)* | what claiming it would change, while I still can: length, points; trains saved on my tickets, points finished, points given up; over the tickets that others may still finish, the way round and the points put out of reach, by how much of the way is laid; whether it touches or joins another's track |
 
 **`remaining_cost` is the single most important engineered feature in the project.** Static segment
 properties (length, color, endpoints) go into a learned per-segment embedding rather than the vector.
@@ -1045,7 +1046,7 @@ Phase 6 is then re-planned from what it measures.
   real check that the heuristics are strong. `ttr replay` moves to Phase 8's web UI. *(Superseded by
   Revision 2: Phase 4 is the web client, §14.2. The exit criterion survives.)*
 - **Phase 6** gains:
-  - Cheap history features as `OBS_VERSION` 2 *(now 4: version 2 fixed the plan walk and two quirks before Phase 3.4, version 3 added the tickets on offer — WORKLOG 2026-10-17, 2026-12-30)*: claim turn per segment, tickets I returned, face-up
+  - Cheap history features as `OBS_VERSION` 2 *(now 5: version 2 fixed the plan walk and two quirks before Phase 3.4, version 3 added the tickets on offer, version 4 what each claim would change — WORKLOG 2026-10-17, 2026-12-30, 2027-01-01)*: claim turn per segment, tickets I returned, face-up
     colours each opponent passed on, when each opponent last drew tickets.
   - **The history probe:** a supervised classifier predicting opponents' tickets from H4 self-play
     games, given (a) the observation versus (b) the observation plus action history. If (b) isn't
@@ -1266,7 +1267,7 @@ with diversity in style first: ticket-playing members -- behaviour-cloned H5/H6,
 about two tickets a game, kept near that prior by a KL term as AlphaStar kept its league near
 its supervised policy -- and exploiters initialized away from the main agent, since one
 warm-started from it inherits its style; a higher forced-draw rate; opponents sampled from the
-population's equilibrium (PSRO's meta-Nash over the payoff matrix) if PFSP starts to cycle. 6.2, the history features (`OBS_VERSION` 4) and the history probe
+population's equilibrium (PSRO's meta-Nash over the payoff matrix) if PFSP starts to cycle. 6.2, the history features (their own `OBS_VERSION`) and the history probe
 (§14.1), and the opponent-ticket belief head (§6.3), which R2's belief-driven determinization
 needs anyway *(not any more: see §7.3)*. Runs stay local: an iteration is ~25 minutes.
 

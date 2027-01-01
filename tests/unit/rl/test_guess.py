@@ -20,20 +20,27 @@ pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
 from ticket_to_ride.rl import nets, ticket_net  # noqa: E402 -- after the torch skip
-from ticket_to_ride.rl.encode import contract  # noqa: E402
+from ticket_to_ride.rl.encode import contract, route_inputs  # noqa: E402
 from ticket_to_ride.rl.guess import Guess, Ours, Settings  # noqa: E402
 
 GAME = ttr_rust.Game("mini", 2)
 MOVES = [GAME.decode_action(action) for action in range(GAME.num_distinct_actions)]
 OBS_SIZE = contract("mini").obs_size
+#: Where the observation ended before its last two blocks.
+OLDER_SIZE = next(block[3] for block in ttr_rust.obs_spec("mini") if block[0] == "public")
 QUICK = Settings(histories=8)
 
 
-@pytest.fixture(scope="module")
-def net() -> nets.MLPPolicy:
-    """Of a size of its own, and from before the observation grew: it reads the start of one."""
+@pytest.fixture(scope="module", params=[False, True], ids=["plain", "with a route scorer"])
+def net(request: pytest.FixtureRequest) -> nets.MLPPolicy:
+    """Of a size of its own, and from before the observation grew: it reads the start of one. Its
+    route scorer, if it has one, reads to the end."""
     torch.manual_seed(7)
-    return nets.build(nets.arch(OBS_SIZE - 12, GAME.num_distinct_actions, [24, 16])).eval()
+    routes = {"hidden": 8, **route_inputs("mini", 99)} if request.param else None
+    net = nets.MLPPolicy(OLDER_SIZE, GAME.num_distinct_actions, [24, 16], routes=routes)
+    if net.routes is not None:
+        torch.nn.init.normal_(net.routes.score.weight)
+    return net.eval()
 
 
 def _game(seed: int) -> list[tuple[ttr_rust.State, int]]:

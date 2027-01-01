@@ -17,7 +17,8 @@
 //! each is a path between the ticket's cities, costs exactly the Bellman-Ford distance, and
 //! has the fewest segments any cheapest route has; the plan is the union of their free
 //! segments; and fragility is recomputed by re-running Bellman-Ford with each free segment
-//! removed. The Steiner cost comes from [`crate::graph::steiner_cost_exact`] and the longest
+//! removed. What a claim would change (`claims`) is found by making it, on a copy of the board,
+//! and working out every ticket's cost afresh. The Steiner cost comes from [`crate::graph::steiner_cost_exact`] and the longest
 //! trail from [`crate::graph::longest_trail`], both checked against brute force in
 //! `naive_graph`.
 //!
@@ -498,7 +499,151 @@ pub(crate) fn naive_encode(state: &State, player: usize) -> Vec<f32> {
     }
     out[at.at("public", 0, "pass_streak")] = ratio(f64::from(state.pass_streak), n as f64);
     out[at.at("public", 0, "turn")] = ratio(f64::from(state.turn), 200.0);
+
+    // -- what claiming each segment would change ----------------------------------------------
+    let open = open_ways(state);
+    for s in 0..board.n_segments {
+        for ((field, i), value) in claim_facts(state, me, s, &open) {
+            out[at.at("claims", s, field) + i] = value;
+        }
+    }
     out
+}
+
+/// A ticket that a seat has the trains for: what it costs the seat now, and what the way to
+/// every city costs from either end.
+struct OpenWay {
+    seat: u8,
+    ticket: usize,
+    now: u32,
+    from_a: Vec<u32>,
+    from_b: Vec<u32>,
+}
+
+/// Every ticket that any seat could still finish and has not, whoever holds it.
+fn open_ways(state: &State) -> Vec<OpenWay> {
+    let board = state.board;
+    let mut out = Vec::new();
+    for seat in 0..state.n_players() as u8 {
+        for ticket in 0..board.n_tickets {
+            let (a, b) = (board.ticket_a[ticket], board.ticket_b[ticket]);
+            let from_a = costs_from(state, seat, a);
+            let now = from_a[usize::from(b)];
+            if now > 0 && now <= u32::from(state.trains[usize::from(seat)]) {
+                let from_b = costs_from(state, seat, b);
+                out.push(OpenWay {
+                    seat,
+                    ticket,
+                    now,
+                    from_a,
+                    from_b,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// The row of `claims` for segment `s`, or nothing if it cannot be claimed any more.
+fn claim_facts(
+    state: &State,
+    me: u8,
+    s: usize,
+    open: &[OpenWay],
+) -> Vec<((&'static str, usize), f32)> {
+    let board = state.board;
+    let length = board.seg_len[s];
+    let trains = |seat: u8| u32::from(state.trains[usize::from(seat)]);
+    if crossing_cost(state, me, s) != u32::from(length) || u32::from(length) > trains(me) {
+        return Vec::new();
+    }
+    let mut after = state.clone();
+    after.seg_owner[s] = me;
+    let twin = usize::from(board.sibling[s]);
+    if state.rules.doubles_locked && board.sibling[s] != NO_SIBLING {
+        after.seg_owner[twin] = CLOSED;
+    }
+    let (u, v) = (board.seg_a[s], board.seg_b[s]);
+    let held = |t: usize| state.tickets[usize::from(me)] >> t & 1 == 1;
+    let cost = |state: &State, seat: u8, t: usize| {
+        costs_from(state, seat, board.ticket_a[t])[usize::from(board.ticket_b[t])]
+    };
+    let points = |t: usize| u32::from(board.ticket_points[t]);
+    let supply = u32::from(board.raw.trains_per_player);
+
+    let (mut saves, mut finishes, mut gives_up) = (0, 0, 0);
+    for t in (0..board.n_tickets).filter(|&t| held(t)) {
+        let (now, then) = (cost(state, me, t), cost(&after, me, t));
+        saves += now.min(supply) - then.min(supply);
+        finishes += if now > 0 && then == 0 { points(t) } else { 0 };
+        let left = trains(me) - u32::from(length);
+        gives_up += if now <= trains(me) && then > left {
+            points(t)
+        } else {
+            0
+        };
+    }
+
+    let (mut detour, mut cuts_off) = ([0; 4], [0; 4]);
+    for way in open
+        .iter()
+        .filter(|way| way.seat != me && !held(way.ticket))
+    {
+        // Losing a segment that is on no cheapest way costs nothing.
+        let through = |x: u8, y: u8| {
+            way.from_a[usize::from(x)] + u32::from(length) + way.from_b[usize::from(y)] == way.now
+        };
+        if !(through(u, v) || through(v, u)) {
+            continue;
+        }
+        let then = cost(&after, way.seat, way.ticket);
+        let (a, b) = (board.ticket_a[way.ticket], board.ticket_b[way.ticket]);
+        let whole = f64::from(board.dist[usize::from(a)][usize::from(b)]);
+        for (i, share) in [f64::NEG_INFINITY, 0.25, 0.5, 0.75].into_iter().enumerate() {
+            if (whole - f64::from(way.now)) / whole >= share {
+                detour[i] += (then - way.now).min(6) * points(way.ticket);
+                cuts_off[i] += if then > trains(way.seat) {
+                    points(way.ticket)
+                } else {
+                    0
+                };
+            }
+        }
+    }
+
+    let (mut meets, mut joins) = (0, false);
+    for seat in (0..state.n_players() as u8).filter(|&seat| seat != me) {
+        let reached = |city: u8| {
+            (0..board.n_segments).any(|t| {
+                state.seg_owner[t] == seat && (board.seg_a[t] == city || board.seg_b[t] == city)
+            })
+        };
+        meets = meets.max(u8::from(reached(u)) + u8::from(reached(v)));
+        if reached(u) && reached(v) {
+            let apart = costs_from(state, seat, u)[usize::from(v)] > 0;
+            joins |= apart && length <= state.trains[usize::from(seat)];
+        }
+    }
+
+    let scores = |length: u8| f64::from(board.route_points[usize::from(length)]);
+    let mut row = vec![
+        (("open", 0), 1.0),
+        (
+            ("length", 0),
+            ratio(f64::from(length), f64::from(board.max_len)),
+        ),
+        (("points", 0), ratio(scores(length), scores(board.max_len))),
+        (("saves", 0), ratio(f64::from(saves), 5.0)),
+        (("finishes", 0), ratio(f64::from(finishes), 10.0)),
+        (("gives_up", 0), ratio(f64::from(gives_up), 10.0)),
+        (("meets", 0), ratio(f64::from(meets), 2.0)),
+        (("joins", 0), flag(joins)),
+    ];
+    for i in 0..4 {
+        row.push((("detour", i), ratio(f64::from(detour[i]), 30.0)));
+        row.push((("cuts_off", i), ratio(f64::from(cuts_off[i]), 10.0)));
+    }
+    row
 }
 
 #[cfg(test)]

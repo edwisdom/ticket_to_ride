@@ -9,6 +9,7 @@ import ttr_rust
 
 from ticket_to_ride.eval.lockstep import play_lineup, play_lineups
 from ticket_to_ride.eval.panel import evaluate, head_to_head
+from ticket_to_ride.rl.encode import contract, width
 
 
 class Uniform:
@@ -16,6 +17,9 @@ class Uniform:
 
     def __init__(self, seed: int = 0) -> None:
         self.rng = np.random.default_rng(seed)
+
+    def width(self, map_name: str) -> int:
+        return ttr_rust.VecEnv(map_name, 2, 1, 0).obs_size
 
     def act_batch(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
         assert obs.shape[0] == mask.shape[0]
@@ -57,10 +61,31 @@ def test_two_learned_players_take_turns_in_python() -> None:
     assert (played.seats["n_keep"] >= 1).all()  # both seats kept their opening tickets
 
 
+def test_a_table_gets_as_long_an_observation_as_any_player_reads() -> None:
+    class Reader(Uniform):
+        def __init__(self, reads: int) -> None:
+            super().__init__()
+            self.reads, self.seen = reads, set[int]()
+
+        def width(self, map_name: str) -> int:
+            return width(map_name, self.reads)
+
+        def act_batch(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
+            self.seen.add(obs.shape[1])
+            return super().act_batch(obs, mask)
+
+    short, whole = width("mini", 1), contract("mini").obs_size
+    one, other, all_of_it = Reader(1), Reader(short), Reader(whole)
+    play_lineups("mini", 2, [[one, other], [all_of_it, "h2"]], seed_root=5, blocks=1)
+    assert one.seen == other.seen == {short} and all_of_it.seen == {whole}
+    play_lineup("mini", 2, [one, all_of_it], seed_root=5, blocks=1)
+    assert one.seen == {short, whole}
+
+
 def test_a_player_handed_positions_plays_the_games_of_one_handed_observations() -> None:
     """The same rule both ways, "the first legal move", against a tier and against itself."""
 
-    class ByObservation:
+    class ByObservation(Uniform):
         def act_batch(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
             return mask.argmax(axis=1)
 

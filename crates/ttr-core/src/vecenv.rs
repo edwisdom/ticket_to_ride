@@ -362,28 +362,34 @@ impl VecEnv {
 
     /// Write every environment's observation for the acting seat into `out`.
     ///
-    /// `out` is `len() * obs_size()` floats, environment-major. Parallel because the
-    /// encoder is the expensive part of a training step by a wide margin.
+    /// `out` is environment-major: `obs_size()` floats for each, or for none of them the `claims`
+    /// ([`obs::width`]). Parallel because the encoder is the expensive part of a training step by
+    /// a wide margin.
     pub fn observe_current(&mut self, out: &mut [f32]) {
-        assert_eq!(out.len(), self.states.len() * self.obs_size);
+        let width = self.width_of(out);
         self.states
             .par_iter()
             .zip(self.caches.par_iter_mut())
-            .zip(out.par_chunks_mut(self.obs_size))
+            .zip(out.par_chunks_mut(width))
             .for_each(|((state, cache), slot)| {
                 let player = state.current_player() as usize;
                 obs::encode_cached(state, player, slot, cache);
             });
     }
 
-    /// Write every environment's observation from a fixed seat's point of view.
+    /// [`Self::observe_current`] from a fixed seat's point of view.
     pub fn observe_seat(&mut self, player: usize, out: &mut [f32]) {
-        assert_eq!(out.len(), self.states.len() * self.obs_size);
+        let width = self.width_of(out);
         self.states
             .par_iter()
             .zip(self.caches.par_iter_mut())
-            .zip(out.par_chunks_mut(self.obs_size))
+            .zip(out.par_chunks_mut(width))
             .for_each(|((state, cache), slot)| obs::encode_cached(state, player, slot, cache));
+    }
+
+    /// How many floats of `out` each environment gets.
+    fn width_of(&self, out: &[f32]) -> usize {
+        obs::width(self.game.board.name, self.states.len(), out.len()).expect("a buffer that fits")
     }
 
     /// Floats per environment in [`VecEnv::observe_hidden`].

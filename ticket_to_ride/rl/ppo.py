@@ -29,6 +29,11 @@ as the learner's own; how it plays them is.
 the other side holds (`MLPPolicy.guess`), and learns it from the ones really held. Nothing that
 plays reads it.
 
+**Lessons.** With `lessons`, a small part of the network that rates every route by the same rule
+(`nets.RouteScorer`) learns from what many different moves led to in some of the positions
+reached, most of which self-play would never have made (`rl/lessons.py`). It learns from nothing
+else, and nothing else learns from them.
+
 **What plays is an average.** With `average`, the weights that are evaluated, saved as `model`
 and later played are a running average of the learner's, which itself never stops moving.
 
@@ -59,14 +64,20 @@ from ticket_to_ride.rl.encode import (
     PHASES,
     Contract,
     action_kinds,
+    before_claims,
     contract,
     field_offset,
     hidden_tickets,
     opening_keeps,
     phase_slice,
+    reading,
+    route_inputs,
     ticket_fields,
+    width,
 )
 from ticket_to_ride.rl.league import LEARNER, SCRIPTED, League
+from ticket_to_ride.rl.lessons import TRAINS, Lessons
+from ticket_to_ride.rl.lessons import loss as lesson_loss
 from ticket_to_ride.rl.shaping import TicketPotential
 from ticket_to_ride.tracking import Run
 
@@ -100,6 +111,11 @@ class TrainConfig:
     horizon: int = 64
     # -- network
     hidden: tuple[int, ...] = (512, 512)
+    #: The width of a small network, the same for every route, that reads what claiming a route
+    #: would change and corrects how much the policy likes it (`nets.RouteScorer`). A network that
+    #: starts from a checkpoint can gain one, and plays as before until it learns. 0: none, or the
+    #: checkpoint's if that has one.
+    route_scorer: int = 0
     # -- PPO
     lr: float = 3e-4
     lr_final: float = 3e-4
@@ -161,6 +177,16 @@ class TrainConfig:
     #: cross-entropy of "does it hold this one?", averaged over the tickets of the board. The
     #: network gains an output for it. 0: no guess, and no such output.
     guess_coef: float = 0.0
+    #: Lessons (`rl/lessons.py`): after every rollout, up to this many of the positions its games
+    #: are in by then are played on to the end with many different moves, and the route scorer
+    #: learns from how each of them did. 0: off, and a scorer stays as it was.
+    lessons: int = 0
+    #: What a step of 1 in a logit says a move is worth, in wins (`lessons.loss`).
+    lesson_scale: float = 0.005
+    #: After every rollout the scorer takes one step, of its own size, on this many of the newest
+    #: lessons. So `lesson_rows / lessons` is how often it learns from each.
+    lesson_rows: int = 512
+    lesson_lr: float = 1e-3
     #: Count ticket points in the return: the potential ends at `ticket_shaping` x the
     #: final ticket points instead of 0, so the objective becomes win + that bonus. Not
     #: win-optimal by design -- it trains a ticket-playing style specialist for the league.
@@ -311,12 +337,13 @@ class Games:
 
 
 class Rollout:
-    """`horizon` steps of every environment, the learner's decisions marked `valid`."""
+    """`horizon` steps of every environment, the learner's decisions marked `valid`, and the
+    first `width` numbers of what it saw."""
 
-    def __init__(self, cfg: TrainConfig, env: ttr_rust.VecEnv, device: str) -> None:
+    def __init__(self, cfg: TrainConfig, env: ttr_rust.VecEnv, width: int, device: str) -> None:
         t, n = cfg.horizon, cfg.n_envs
-        obs_size, n_actions = env.obs_size, env.n_actions
-        self.obs = torch.zeros((t, n, obs_size), device=device)
+        n_actions = env.n_actions
+        self.obs = torch.zeros((t, n, width), device=device)
         self.mask = torch.zeros((t, n, n_actions), dtype=torch.bool, device=device)
         self.act = torch.zeros((t, n), dtype=torch.long, device=device)
         self.logp = torch.zeros((t, n), device=device)
@@ -355,6 +382,7 @@ class Collector:
         cfg: TrainConfig,
         env: ttr_rust.VecEnv,
         league: League,
+        width: int,
         device: str,
     ) -> None:
         self.cfg = cfg
@@ -363,9 +391,9 @@ class Collector:
         self.device = device
         n = cfg.n_envs
         self.rows = np.arange(n)
-        self.obs = np.zeros((n, env.obs_size), dtype=np.float32)
+        self.obs = np.zeros((n, width), dtype=np.float32)
         self.mask = np.zeros((n, env.n_actions), dtype=np.uint8)
-        self.seat_obs = np.zeros((n, env.obs_size), dtype=np.float32)
+        self.seat_obs = np.zeros((n, width), dtype=np.float32)
         self.hidden = np.zeros((n, env.hidden_size), dtype=np.float32)
         self.observed = False
         #: Per env, per seat: `LEARNER`, `SCRIPTED`, or a frozen pool id.
@@ -486,7 +514,7 @@ class Collector:
         """`(logits, value, margin, hidden)`: the values with what the critic adds to them, and
         what the acting seats cannot see, if training reads it."""
         h = net.features(obs)
-        logits, value, vmargin = net.heads(h, mask)
+        logits, value, vmargin = net.heads(h, obs, mask)
         if not self.cfg.sees_hidden:
             return logits, value, vmargin, None
         hidden = torch.from_numpy(self.hidden).to(self.device)
@@ -725,7 +753,12 @@ class Learner:
         self.cfg = cfg
         self.net = net
         self.device = device
-        self.optim = torch.optim.Adam(net.parameters(), lr=cfg.lr, eps=1e-5)
+        routes = [] if net.routes is None else list(net.routes.parameters())
+        own = {id(p) for p in routes}
+        rest = [p for p in net.parameters() if id(p) not in own]
+        self.optim = torch.optim.Adam(rest, lr=cfg.lr, eps=1e-5)
+        #: For the route scorer, which learns from lessons alone.
+        self.lesson_optim = torch.optim.Adam(routes, lr=cfg.lesson_lr, eps=1e-5) if routes else None
         self.critic = critic
         self.critic_optim = (
             None
@@ -770,20 +803,28 @@ class Learner:
         return cfg.lr_final + (cfg.lr - cfg.lr_final) * w, entropy
 
     def update(
-        self, rollout: Rollout, steps: int, rng: np.random.Generator, minutes: float = 0.0
+        self,
+        rollout: Rollout,
+        steps: int,
+        rng: np.random.Generator,
+        minutes: float = 0.0,
+        lessons: Lessons | None = None,
     ) -> dict[str, float]:
-        """`epochs` passes of `minibatches` shuffled slices of the learner's decisions. During
-        the critic's warm-up only the critic learns."""
+        """`epochs` passes of `minibatches` shuffled slices of the learner's decisions, and then
+        one step on some `lessons`. During the critic's warm-up only the critic learns."""
         cfg = self.cfg
         lr, ent_coef = self.schedule(steps, minutes)
         warming = self.critic is not None and steps < cfg.critic_warmup
         if cfg.entropy_target > 0:
             ent_coef = self.entropy_coef
-        for group in self.optim.param_groups:
-            group["lr"] = lr
-        if self.critic_optim is not None:
-            for group in self.critic_optim.param_groups:
-                group["lr"] = cfg.critic_lr  # A resume restores the old one with the optimizer.
+        for optim, rate in (
+            (self.optim, lr),
+            # These don't change, but a resume restores the old ones with the optimizers.
+            (self.critic_optim, cfg.critic_lr),
+            (self.lesson_optim, cfg.lesson_lr),
+        ):
+            for group in optim.param_groups if optim is not None else ():
+                group["lr"] = rate
         batch, stats = self._batch(rollout)
         stats |= {"train/lr": lr, "train/entropy_coef": ent_coef}
         m = len(batch.rows)
@@ -795,6 +836,8 @@ class Learner:
                 sel = order[start : start + size]
                 self._minibatch(batch, sel, ent_coef, diag, epoch == 0, warming=warming)
         stats |= diag.summary()
+        if lessons is not None and not warming:
+            stats["train/lesson_loss"] = self._teach_scorer(lessons)
         if cfg.entropy_target > 0:
             low, high = cfg.entropy_bounds
             shortfall = cfg.entropy_target - stats["train/entropy"]
@@ -856,7 +899,7 @@ class Learner:
         rows = batch.rows[sel]
         obs = batch.obs[rows]
         h = net.features(obs)
-        logits, value, vmargin = net.heads(h, batch.mask[rows])
+        logits, value, vmargin = net.heads(h, obs, batch.mask[rows])
         c_loss = self._teach_critic(batch, sel, h, value, vmargin)
         logp_all = torch.log_softmax(logits, -1)
         log_ratio = logp_all.gather(1, batch.act[sel][:, None]).squeeze(1) - batch.old_logp[sel]
@@ -888,7 +931,7 @@ class Learner:
             loss = loss + cfg.kl_coef * kl
         norm = torch.zeros((), device=obs.device)
         if not warming:
-            norm = self._descend(self.optim, net, loss)
+            norm = self._descend(self.optim, loss)
         with torch.no_grad():
             diag.add(
                 torch.stack(
@@ -931,17 +974,29 @@ class Learner:
         more, more_margin = self.critic(h, batch.hidden[batch.rows[sel]])
         v_loss = (value.detach() + more - batch.ret[sel]).pow(2).mean()
         m_loss = (vmargin.detach() + more_margin - batch.mret[sel]).pow(2).mean()
-        self._descend(self.critic_optim, self.critic, v_loss + m_loss)
+        self._descend(self.critic_optim, v_loss + m_loss)
         return v_loss.detach()
 
-    def _descend(
-        self, optim: torch.optim.Optimizer, net: torch.nn.Module, loss: torch.Tensor
-    ) -> torch.Tensor:
-        """One clipped step; returns the gradient's norm before clipping."""
+    def _teach_scorer(self, lessons: Lessons) -> float:
+        """One step of the route scorer towards what the moves in some lessons were worth. Returns
+        the loss."""
+        cfg, net = self.cfg, self.net
+        assert self.lesson_optim is not None
+        some = lessons.draw(net, cfg.lesson_rows)
+        if some is None:
+            return 0.0
+        loss = lesson_loss(net.added(some.obs, some.mask), some, cfg.lesson_scale)
+        self._descend(self.lesson_optim, loss)
+        return float(loss.detach())
+
+    def _descend(self, optim: torch.optim.Optimizer, loss: torch.Tensor) -> torch.Tensor:
+        """One step of what `optim` trains, clipped by the size of that gradient and no other;
+        returns the size before."""
         limit = self.cfg.max_grad_norm
+        own = [p for group in optim.param_groups for p in group["params"]]
         optim.zero_grad(set_to_none=True)
         loss.backward()
-        norm = torch.nn.utils.clip_grad_norm_(net.parameters(), limit if limit > 0 else math.inf)
+        norm = torch.nn.utils.clip_grad_norm_(own, limit if limit > 0 else math.inf)
         optim.step()
         return norm
 
@@ -1028,20 +1083,35 @@ class Diagnostics:
 # ---------------------------------------------------------------------------
 
 
+def describe(cfg: TrainConfig, payload: dict[str, Any] | None) -> tuple[dict[str, Any], Contract]:
+    """The network that `cfg` trains from the checkpoint `payload`, and what it reads and writes.
+
+    One from before the observation grew goes on reading what it learned from. Only a route scorer
+    reads the claims, so without one a new network reads all that comes before them."""
+    saved: dict[str, Any] = payload["arch"]["kwargs"] if payload else {}
+    inputs, routes = saved.get("obs_size", before_claims(cfg.map)), saved.get("routes")
+    tickets = ticket_fields(cfg.map).count if cfg.guess_coef > 0 else 0
+    if cfg.route_scorer:
+        routes = {"hidden": cfg.route_scorer, **route_inputs(cfg.map, TRAINS)}
+    board = contract(cfg.map, 2)
+    arch = nets.arch(inputs, board.n_actions, list(cfg.hidden), tickets, routes)
+    size = board.obs_size if routes else inputs
+    if payload and payload["contract"]["obs_size"] == size:
+        return arch, Contract(**payload["contract"])
+    return arch, reading(cfg.map, size)
+
+
 class Trainer:
     def __init__(self, cfg: TrainConfig, run: Run, *, resume: bool = False) -> None:
         self.cfg = cfg
         self.run = run
         self.device = resolve_device(cfg.device)
-        self.contract = contract(cfg.map, 2)
         torch.manual_seed(cfg.seed)
         self.rng = np.random.default_rng(cfg.seed)
         start = run.checkpoints / "latest.pt" if resume else cfg.init
         payload = checkpoint.load(start) if start else None
-        if payload is not None:
-            # A network from before the observation grew goes on reading what it learned from.
-            self.contract = Contract(**payload["contract"])
-        self.arch, net = self._network(payload, resume)
+        self.arch, self.contract = describe(cfg, payload)
+        net = self._network(payload, resume)
         self.net = net.to(self.device)
         #: What plays: evaluated, saved as a checkpoint's `model`. The learner's own weights
         #: without averaging.
@@ -1089,28 +1159,28 @@ class Trainer:
         if cfg.ticket_bonus and (cfg.opponents != "scripted" or not cfg.ticket_shaping):
             raise ValueError("ticket_bonus needs ticket_shaping > 0 and scripted opponents")
         self.league.refresh()
-        self.collector = Collector(cfg, self.env, self.league, self.device)
-        self.rollout = Rollout(cfg, self.env, self.device)
+        # As long an observation as any player reads. The trainer itself looks at nothing from the
+        # claims on.
+        theirs = [checkpoint.load(m.path)["contract"]["obs_size"] for m in self.league.pool]
+        size = width(cfg.map, max([self.net.reads, *theirs]))
+        self.collector = Collector(cfg, self.env, self.league, size, self.device)
+        self.rollout = Rollout(cfg, self.env, size, self.device)
+        self.lessons = self._lessons()
         self.started = time.perf_counter()
         self.last_checkpoint = time.perf_counter()
         self._reference_policies: list[tuple[str, GreedyPolicy]] | None = None
 
-    def _network(
-        self, payload: dict[str, Any] | None, resume: bool
-    ) -> tuple[dict[str, Any], nets.MLPPolicy]:
+    def _network(self, payload: dict[str, Any] | None, resume: bool) -> nets.MLPPolicy:
         """The network this run trains, with the weights of the checkpoint it starts from."""
-        cfg = self.cfg
-        tickets = ticket_fields(cfg.map).count if cfg.guess_coef > 0 else 0
-        arch = nets.arch(self.contract.obs_size, self.contract.n_actions, list(cfg.hidden), tickets)
-        net = nets.build(arch)
+        net = nets.build(self.arch)
         if payload is not None:
-            # A new run may teach a network to guess tickets that never did, or stop. A resumed
-            # one may not: its optimizer knows the network as it was.
-            same = (lambda description: description) if resume else nets.without_guess
-            if same(payload["arch"]) != same(arch):
-                raise ValueError(f"the checkpoint's architecture {payload['arch']} != {arch}")
+            # A new run may add to a network what it never had, or take it away. A resumed one may
+            # not: its optimizer knows the network as it was.
+            same = (lambda description: description) if resume else nets.without_additions
+            if same(payload["arch"]) != same(self.arch):
+                raise ValueError(f"the checkpoint's architecture {payload['arch']} != {self.arch}")
             nets.start_from(net, payload["model"])
-        return arch, net
+        return net
 
     def _critic(self, payload: dict[str, Any] | None) -> nets.Critic | None:
         """The value that sees both hands, as the checkpoint had it if it had one."""
@@ -1121,6 +1191,19 @@ class Trainer:
         if payload is not None and "critic" in payload:
             critic.load_state_dict(payload["critic"])
         return critic.to(self.device)
+
+    def _lessons(self) -> Lessons | None:
+        """What `cfg` asks for. A resumed run starts collecting them anew."""
+        cfg = self.cfg
+        if not cfg.lessons:
+            return None
+        if self.net.routes is None:
+            raise ValueError("lessons teach the route scorer: they need route_scorer > 0")
+        if cfg.kl_coef > 0:
+            # The pull reaches the rest of the network alone, which would learn to undo whatever
+            # the scorer has learned since the magnet was last refreshed.
+            raise ValueError("lessons need kl_coef=0")
+        return Lessons(cfg.map, self.device, seed=cfg.seed + self.progress.updates)
 
     # -- checkpoints -----------------------------------------------------
 
@@ -1146,6 +1229,8 @@ class Trainer:
             if self.critic is not None and self.learner.critic_optim is not None:
                 payload["critic"] = _on_cpu(self.critic)
                 payload["critic_optimizer"] = self.learner.critic_optim.state_dict()
+            if self.learner.lesson_optim is not None:
+                payload["lesson_optimizer"] = self.learner.lesson_optim.state_dict()
         return payload
 
     def _save(self, path: Path, optimizer: bool = True) -> None:
@@ -1161,6 +1246,8 @@ class Trainer:
                 raise ValueError("this run has no critic: start a new one from it with `--init`")
             self.critic.load_state_dict(payload["critic"])
             self.learner.critic_optim.load_state_dict(payload["critic_optimizer"])
+        if self.learner.lesson_optim is not None:
+            self.learner.lesson_optim.load_state_dict(payload["lesson_optimizer"])
         if self.progress.entropy_coef > 0:
             self.learner.entropy_coef = self.progress.entropy_coef
         if self.learner.magnet is not None:
@@ -1268,7 +1355,12 @@ class Trainer:
             tick = time.perf_counter()
             self.collector.collect(self.net, self.rollout, self.critic)
             collected = time.perf_counter()
-            stats = self.learner.update(self.rollout, p.steps, self.rng, self.elapsed() / 60)
+            if self.lessons is not None:
+                self.lessons.make(self.playing, self.env, cfg.lessons)
+            learning = time.perf_counter()
+            stats = self.learner.update(
+                self.rollout, p.steps, self.rng, self.elapsed() / 60, self.lessons
+            )
             self._average()
             updated = time.perf_counter()
             samples = int(self.rollout.valid.sum())
@@ -1284,7 +1376,7 @@ class Trainer:
                 "time/us_env": 1e6 * timing["env"] / samples,
                 "time/us_network": 1e6 * timing["network"] / samples,
                 "time/us_bookkeeping": 1e6 * timing["bookkeeping"] / samples,
-                "time/us_update": 1e6 * (updated - collected) / samples,
+                "time/us_update": 1e6 * (updated - learning) / samples,
                 "time/minutes": self.elapsed() / 60,
                 "policy/mask_violations": float(self.collector.mask_violations),
                 "explore/forced_ticket_draws": float(self.collector.forced_draws),
@@ -1296,6 +1388,9 @@ class Trainer:
                 timing[key] = 0.0
             self.collector.forced_draws = self.collector.picks = 0
             stats |= self.league.metrics()
+            if self.lessons is not None:
+                stats["time/us_lessons"] = 1e6 * (learning - collected) / samples
+                stats |= self.lessons.metrics()
             self.run.log("update", p.steps, stats)
             games = self.collector.games.metrics()
             if games:
@@ -1381,13 +1476,12 @@ def train(cfg: TrainConfig, *, resume: str | None = None, root: Path | None = No
         run.note_resume({"overrides": asdict(cfg)})
     else:
         device = resolve_device(cfg.device)
-        # A network trained further keeps the inputs it started with (`Trainer`).
-        board = contract(cfg.map, 2).to_dict()
+        _, reads = describe(cfg, checkpoint.load(cfg.init) if cfg.init else None)
         manifest = {
             "device": device,
             "torch": torch.__version__,
             "obs_version": ttr_rust.obs_version(),
-            "contract": checkpoint.load(cfg.init)["contract"] if cfg.init else board,
+            "contract": reads.to_dict(),
             "kind": "ppo",
         }
         run = Run.create(cfg.name, asdict(cfg), manifest, **({"root": root} if root else {}))

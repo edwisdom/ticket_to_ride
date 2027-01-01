@@ -103,7 +103,7 @@ def test_every_move_is_tried_and_each_route_with_the_networks_favourite_payment(
                 routes.setdefault(route, []).append(action)
         claims = {action for payments in routes.values() for action in payments}
         favourites = {max(payments, key=lambda a: logits[a]) for payments in routes.values()}
-        moves = bot._moves(state, logits)
+        moves = bot.playouts.moves(state, logits)
         assert sorted(moves) == sorted(favourites | (set(legal) - claims))
         several_payments += any(len(payments) > 1 for payments in routes.values())
     assert several_payments > 10

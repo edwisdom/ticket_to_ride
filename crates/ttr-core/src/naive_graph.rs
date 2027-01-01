@@ -4,7 +4,7 @@
 //! and whose correctness can be checked by reading it:
 //!
 //! * `remaining_costs_from` (Dijkstra), `all_pairs` (a fixed-width Floyd-Warshall) and
-//!   `guided_distance` (A* with one segment priced out) against `floyd_warshall`.
+//!   `detours` (the way round every segment of a route, in one pass) against `floyd_warshall`.
 //! * `steiner_cost_exact` (contraction, Dreyfus-Wagner, MST fallback) against
 //!   `spanning_trees` + `cheapest_superset`, a brute force over every set of cities -- so on
 //!   TTR-mini only.
@@ -21,10 +21,10 @@
 
 use std::collections::BTreeSet;
 
-use crate::board::{Board, UNREACHABLE, get_board};
+use crate::board::{Board, NO_SIBLING, UNREACHABLE, get_board};
 use crate::config::{CLOSED, FREE, RuleConfig};
 use crate::graph::{
-    MAX_STEINER_TERMINALS, MAX_TRAIL_EDGES, all_pairs, crossing_costs, edge_cost, guided_distance,
+    MAX_STEINER_TERMINALS, MAX_TRAIL_EDGES, all_pairs, crossing_costs, detours, edge_cost,
     longest_trail, remaining_costs_from, steiner_cost_exact,
 };
 use crate::rng::{Part, Pcg32, stream};
@@ -35,7 +35,7 @@ use crate::state::Game;
 // ---------------------------------------------------------------------------
 
 /// All-pairs "train cars still needed", by Floyd-Warshall over `edge_cost`, with the
-/// segment `without` (if any) treated as uncrossable.
+/// segments `without` treated as uncrossable.
 ///
 /// "No route" stays `None` until the very end, so no sentinel ever takes part in a sum.
 fn floyd_warshall(
@@ -43,7 +43,7 @@ fn floyd_warshall(
     seg_owner: &[u8],
     player: u8,
     doubles_locked: bool,
-    without: Option<usize>,
+    without: &[usize],
 ) -> Vec<Vec<u16>> {
     let n = board.n_cities;
     let mut d: Vec<Vec<Option<u32>>> = vec![vec![None; n]; n];
@@ -52,7 +52,7 @@ fn floyd_warshall(
     }
     for s in 0..board.n_segments {
         let w = edge_cost(board, seg_owner, player, s, doubles_locked);
-        if w >= UNREACHABLE || without == Some(s) {
+        if w >= UNREACHABLE || without.contains(&s) {
             continue;
         }
         let (a, b) = (usize::from(board.seg_a[s]), usize::from(board.seg_b[s]));
@@ -312,16 +312,10 @@ fn all_game_layouts(seeds: std::ops::Range<u64>, every: usize) -> Vec<Layout> {
 }
 
 // ---------------------------------------------------------------------------
-// Remaining cost: Dijkstra, all-pairs and A* against Floyd-Warshall
+// Remaining cost: Dijkstra and all-pairs against Floyd-Warshall
 // ---------------------------------------------------------------------------
 
-/// Every `GUIDED_STRIDE`-th crossable segment is priced out in turn for the A* check.
-const GUIDED_STRIDE: usize = 7;
-
 /// Compares every source on every layout. Returns how many (source, city) pairs were dead.
-///
-/// Then prices segments out one at a time, as `fragility` does, and checks the guided
-/// search between every pair of cities against Floyd-Warshall without that segment.
 fn check_remaining_costs(layouts: &[Layout]) -> usize {
     let mut dead = 0;
     for layout in layouts {
@@ -333,7 +327,7 @@ fn check_remaining_costs(layouts: &[Layout]) -> usize {
                     "{}: seat {seat}, doubles_locked={doubles_locked}",
                     layout.label
                 );
-                let expected = floyd_warshall(board, &layout.seg_owner, seat, doubles_locked, None);
+                let expected = floyd_warshall(board, &layout.seg_owner, seat, doubles_locked, &[]);
                 let cost = crossing_costs(board, &layout.seg_owner, seat, doubles_locked);
                 let table = all_pairs(board, &cost);
                 for source in 0..n {
@@ -356,29 +350,6 @@ fn check_remaining_costs(layouts: &[Layout]) -> usize {
                     );
                     dead += want.iter().filter(|&&d| d == UNREACHABLE).count();
                 }
-
-                let crossable = (0..board.n_segments).filter(|&s| cost[s] < UNREACHABLE);
-                for out in crossable.step_by(GUIDED_STRIDE) {
-                    let without =
-                        floyd_warshall(board, &layout.seg_owner, seat, doubles_locked, Some(out));
-                    let mut priced_out = cost;
-                    priced_out[out] = UNREACHABLE;
-                    for (source, want) in without.iter().enumerate() {
-                        for (target, &d) in want.iter().enumerate() {
-                            assert_eq!(
-                                guided_distance(
-                                    board,
-                                    &priced_out,
-                                    &table[target],
-                                    source as u8,
-                                    target as u8
-                                ),
-                                d,
-                                "{label}: A* from {source} to {target} without segment {out}"
-                            );
-                        }
-                    }
-                }
             }
         }
     }
@@ -395,7 +366,7 @@ fn remaining_costs_match_floyd_warshall() {
         let b = board(name);
         let empty = empty_layout(b);
         assert_eq!(
-            floyd_warshall(b, &empty.seg_owner, 0, true, None),
+            floyd_warshall(b, &empty.seg_owner, 0, true, &[]),
             b.dist,
             "{name}: Floyd-Warshall disagrees with the static table"
         );
@@ -424,6 +395,104 @@ fn remaining_costs_match_floyd_warshall_sweep() {
     }
     layouts.extend(all_game_layouts(0..20, 1));
     check_remaining_costs(&layouts);
+}
+
+/// For every ticket on the board that is open to the seat, and every free segment: what
+/// `detours` says losing it costs, against Floyd-Warshall without it -- and without its free
+/// twin where the two close together. Returns how many lost segments cost something, and how
+/// many of those cut the ticket off.
+fn check_detours(layouts: &[Layout]) -> (usize, usize) {
+    let (mut dearer, mut cut_off) = (0, 0);
+    for layout in layouts {
+        let board = layout.board;
+        for &seat in &layout.seats {
+            for doubles_locked in [true, false] {
+                let cost = crossing_costs(board, &layout.seg_owner, seat, doubles_locked);
+                let dist = all_pairs(board, &cost);
+                let open: Vec<(u8, u8)> = (0..board.n_tickets)
+                    .map(|t| (board.ticket_a[t], board.ticket_b[t]))
+                    .filter(|&(a, b)| {
+                        let d = dist[usize::from(a)][usize::from(b)];
+                        0 < d && d < UNREACHABLE
+                    })
+                    .collect();
+                let mut told = vec![vec![0u16; board.n_segments]; open.len()];
+                for (row, &ends) in told.iter_mut().zip(&open) {
+                    detours(
+                        board,
+                        &cost,
+                        &dist,
+                        ends,
+                        doubles_locked,
+                        |segment, extra| {
+                            assert!(
+                                extra > 0 && row[segment] == 0,
+                                "told once, and only what costs"
+                            );
+                            row[segment] = extra;
+                        },
+                    );
+                }
+                for s in (0..board.n_segments).filter(|&s| layout.seg_owner[s] == FREE) {
+                    let twin = usize::from(board.sibling[s]);
+                    let mut lost = vec![s];
+                    if doubles_locked
+                        && board.sibling[s] != NO_SIBLING
+                        && layout.seg_owner[twin] == FREE
+                    {
+                        lost.push(twin);
+                    }
+                    let without =
+                        floyd_warshall(board, &layout.seg_owner, seat, doubles_locked, &lost);
+                    for (row, &(a, b)) in told.iter().zip(&open) {
+                        let (a, b) = (usize::from(a), usize::from(b));
+                        let want = match without[a][b] {
+                            UNREACHABLE => UNREACHABLE,
+                            d => d - dist[a][b],
+                        };
+                        assert_eq!(
+                            row[s], want,
+                            "{}: seat {seat}, doubles_locked={doubles_locked}, {a} to {b} \
+                             without segment {s}",
+                            layout.label
+                        );
+                        dearer += usize::from(want > 0);
+                        cut_off += usize::from(want == UNREACHABLE);
+                    }
+                }
+            }
+        }
+    }
+    (dearer, cut_off)
+}
+
+#[test]
+fn detours_match_floyd_warshall() {
+    let mut layouts = Vec::new();
+    for name in ["usa", "mini"] {
+        let b = board(name);
+        layouts.push(empty_layout(b));
+        layouts.extend(random_layouts(b, &[75, 45], 1));
+    }
+    layouts.extend(all_game_layouts(1..2, 40));
+    let (dearer, cut_off) = check_detours(&layouts);
+    assert!(
+        dearer > 1000 && cut_off > 100,
+        "{dearer} dearer, {cut_off} cut off"
+    );
+}
+
+#[test]
+#[ignore = "sweep; run with --release -- --ignored"]
+fn detours_match_floyd_warshall_sweep() {
+    let mut layouts = Vec::new();
+    for name in ["usa", "mini"] {
+        for seed in 0..10 {
+            layouts.extend(random_layouts(board(name), &[95, 80, 65, 50, 35], seed));
+        }
+    }
+    layouts.extend(all_game_layouts(0..10, 5));
+    check_detours(&layouts);
 }
 
 // ---------------------------------------------------------------------------

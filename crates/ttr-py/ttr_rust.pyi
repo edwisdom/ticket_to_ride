@@ -166,6 +166,11 @@ class State:
 
     def longest_trails(self) -> list[int]: ...
     def resample_from_infoset(self, observer: int, rng: Rng, odds: Odds | None = None) -> State: ...
+    def redeal_future(self, rng: Rng) -> State:
+        """The same position with the luck still to come dealt again: the order of both decks and
+        of the next reshuffle. What both sides hold stays, so this knows more than either player:
+        for judging a decision afterwards and for training, never for choosing a move."""
+
     def assert_consistent(self, public: State, observer: int) -> None: ...
     def observation(self, player: int) -> list[float]: ...
     @property
@@ -315,8 +320,9 @@ class Record:
     ) -> None:
         """What it saw at decision `i` had it held each of `hands` (uint32 `[H]`) with
         `cards[0]`, then `hands[0]` with each of `cards` (uint8 `[M, card types]`): fills `obs`
-        (float32 `[H + M, obs]`), and `mask` (uint8 `[M, actions]`) for each of `cards`. Raises
-        `ValueError` for a choice of tickets: what it chose from is hidden."""
+        (float32 `[H + M, obs]`, rows as short as `VecEnv.observe_current` allows), and `mask`
+        (uint8 `[M, actions]`) for each of `cards`. Raises `ValueError` for a choice of tickets:
+        what it chose from is hidden."""
 
     def encode_opening(self, offers: Buffer, cards: Buffer, obs: Buffer, mask: Buffer) -> None:
         """What it saw at its opening choice had it been offered each of `offers` (uint8
@@ -361,7 +367,9 @@ class VecEnv:
     def step(self, actions: list[int]) -> None: ...
     def auto_reset(self) -> int: ...
     def observe_current(self, out: Buffer) -> None:
-        """Fill `out` (`n_envs * obs_size` float32s) in place. Nothing is copied."""
+        """Fill `out` (`n_envs * obs_size` float32s) in place. Nothing is copied. With fewer for
+        each environment, up to where the observation's `claims` start (`obs_spec`), those are not
+        worked out either."""
 
     def observe_seat(self, player: int, out: Buffer) -> None: ...
     @property

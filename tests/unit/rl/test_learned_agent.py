@@ -9,12 +9,13 @@ import pytest
 import ttr_rust
 
 pytestmark = pytest.mark.torch
-pytest.importorskip("torch")
+torch = pytest.importorskip("torch")
 
 from ticket_to_ride.agents.registry import parse_spec  # noqa: E402 -- after the torch skip
 from ticket_to_ride.eval.arena import run_round_robin  # noqa: E402
 from ticket_to_ride.eval.leaderboard import fit  # noqa: E402
 from ticket_to_ride.eval.store import Store  # noqa: E402
+from ticket_to_ride.rl.agent import LearnedAgent  # noqa: E402
 
 
 def test_it_plays_greedily_and_explains_what_it_plays(tiny_checkpoint: Path) -> None:
@@ -33,6 +34,18 @@ def test_it_plays_greedily_and_explains_what_it_plays(tiny_checkpoint: Path) -> 
         assert totals == sorted(totals, reverse=True) and sum(totals) <= 1.0 + 1e-6
         assert {name for name, _ in explained.context} == {"win_probability", "expected_margin"}
         state.step(chosen)
+
+
+def test_it_lists_a_legal_move_whose_chance_is_nil(tiny_checkpoint: Path) -> None:
+    """So far down that its probability is 0, as an illegal move's is."""
+    bot = LearnedAgent(tiny_checkpoint)
+    state = ttr_rust.Game("mini", 2).new_initial_state(5)
+    buried = state.legal_actions()[0]
+    with torch.no_grad():
+        bot.net.logits.bias[buried] -= 150
+    listed = bot.explain(state, top_k=1000).candidates
+    assert {c.action for c in listed} == set(state.legal_actions())
+    assert listed[-1].action == buried and listed[-1].total == 0
 
 
 def test_it_plays_only_the_board_it_learned(tiny_checkpoint: Path) -> None:

@@ -27,6 +27,8 @@ OLDER = [
     ("mini", 2, 1169, "db0ef92e187f3f3461840f9f6a3b6859"),
     # The trial build of version 3, which stopped after the `keep` block.
     ("usa", 3, 3499, "886c758ccbea41f3fd192c1a2d5e4cb8"),
+    ("usa", 3, 3511, "5f48fff81b97580e5afb165a979a127a"),
+    ("mini", 3, 1275, "bb414819981c8a820954733b259b511b"),
 ]
 
 

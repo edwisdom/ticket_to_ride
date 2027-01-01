@@ -186,66 +186,6 @@ pub fn remaining_costs_from(
     dist
 }
 
-/// The cheapest crossing cost from `source` to `target` over `cost` ([`UNREACHABLE`] if
-/// there is no route), by A* search: every city's distance to `target` over some cheaper
-/// cost table is already known (`toward`), and it steers the search.
-///
-/// `toward` must be a consistent lower bound for `cost`: for every crossable segment from
-/// x to y, `toward[x] <= cost + toward[y]`. Distances to `target` over a table that `cost`
-/// only raises are exactly that -- the encoder's case: `fragility` prices one segment out
-/// of my table and reads `toward` from the all-pairs table of the original. The search then
-/// settles cities in order of `g + toward`, which is non-decreasing, and stops at `target`
-/// with the exact distance; a city that cannot reach `target` over the cheaper table cannot
-/// over `cost` either, and is never queued. The ring is twice as wide as Dijkstra's
-/// because a step raises `g + toward` by up to twice a segment's cost.
-pub fn guided_distance(board: &Board, cost: &[u16], toward: &[u16], source: u8, target: u8) -> u16 {
-    const RING: usize = 2 * MAX_ROUTE_LEN + 1;
-    debug_assert!(2 * usize::from(board.max_len) < RING);
-    let start = toward[usize::from(source)];
-    if start >= UNREACHABLE {
-        return UNREACHABLE;
-    }
-    let mut g = [UNREACHABLE; MAX_CITIES];
-    g[usize::from(source)] = 0;
-    let mut ring = [0u64; RING];
-    ring[usize::from(start) % RING] = 1 << source;
-    let mut current = start;
-    loop {
-        let slot = usize::from(current) % RING;
-        while ring[slot] != 0 {
-            let mut batch = std::mem::take(&mut ring[slot]);
-            while batch != 0 {
-                let here = batch.trailing_zeros() as usize;
-                batch &= batch - 1;
-                if g[here] + toward[here] != current {
-                    continue; // stale, as in `dijkstra`
-                }
-                if here == usize::from(target) {
-                    return g[here];
-                }
-                for &(nb, segment) in &board.adjacency[here] {
-                    let w = cost[usize::from(segment)];
-                    let nb = usize::from(nb);
-                    let h = toward[nb];
-                    if w >= UNREACHABLE || h >= UNREACHABLE {
-                        continue;
-                    }
-                    let ng = g[here] + w;
-                    if ng < g[nb] {
-                        debug_assert!(ng + h >= current, "`toward` is not consistent");
-                        g[nb] = ng;
-                        ring[usize::from(ng + h) % RING] |= 1 << nb;
-                    }
-                }
-            }
-        }
-        if ring.iter().all(|&b| b == 0) {
-            return UNREACHABLE;
-        }
-        current += 1;
-    }
-}
-
 /// Rows of the all-pairs table are padded to this many entries, a multiple of the SIMD
 /// width, so the min-plus loops below vectorize without a remainder.
 pub const DIST_STRIDE: usize = MAX_CITIES.next_multiple_of(8);
@@ -295,6 +235,112 @@ pub fn all_pairs(board: &Board, cost: &[u16]) -> Distances {
         }
     }
     dist
+}
+
+/// What losing a route would cost a seat on its way from `a` to `b`: calls
+/// `each(segment, extra)` for every free segment it cannot lose for nothing, with the train
+/// cars its cheapest connection would then need on top, or [`UNREACHABLE`] if none would be
+/// left.
+///
+/// `cost` and `dist` are the seat's [`crossing_costs`] and the [`all_pairs`] table over them,
+/// and the two cities are joined at a finite cost above zero. With doubles locked a claim
+/// closes both tracks of a double route, so the two are lost together and reported alike.
+///
+/// Only the segments of *one* cheapest route can matter: lose any other and that route still
+/// stands. Losing its segment `i` cuts the tree of cheapest routes from `a` in two, the cities
+/// still reached and those beyond. The best way round crosses from the first part to the second
+/// over some other segment x-y, and costs `dist[a][x] + cost + dist[y][b]`: neither of those
+/// distances used the lost segment, because track costs the same in both directions (Malik,
+/// Mittal and Gupta 1989). So one pass over the board finds the way round every segment of
+/// the route, where a search for each would start afresh.
+pub fn detours(
+    board: &Board,
+    cost: &[u16],
+    dist: &Distances,
+    (a, b): (u8, u8),
+    doubles_locked: bool,
+    mut each: impl FnMut(usize, u16),
+) {
+    let (from_a, to_b) = (&dist[usize::from(a)], &dist[usize::from(b)]);
+    let total = from_a[usize::from(b)];
+    debug_assert!(0 < total && total < UNREACHABLE);
+
+    // The tree, breadth-first over the segments on some cheapest route from `a`, so that
+    // track which costs nothing cannot lead in a circle. `order` has parents before children.
+    let mut parent = [(0u8, 0usize); MAX_CITIES];
+    let mut order = [a; MAX_CITIES];
+    let (mut reached, mut n, mut next) = (1u64 << a, 1, 0);
+    while next < n {
+        let here = order[next];
+        next += 1;
+        for &(city, segment) in &board.adjacency[usize::from(here)] {
+            let (at, segment) = (usize::from(city), usize::from(segment));
+            if reached >> city & 1 == 0
+                && cost[segment] < UNREACHABLE
+                && from_a[usize::from(here)] + cost[segment] == from_a[at]
+            {
+                reached |= 1 << city;
+                parent[at] = (here, segment);
+                order[n] = city;
+                n += 1;
+            }
+        }
+    }
+
+    // The route to `b`, and for every city how many of its segments the city's own shares.
+    let mut route = [0usize; MAX_CITIES];
+    let (mut on_route, mut len, mut here) = (1u64 << a, 0, b);
+    while here != a {
+        on_route |= 1 << here;
+        (here, route[len]) = parent[usize::from(here)];
+        len += 1;
+    }
+    route[..len].reverse();
+    let mut shared = [0u8; MAX_CITIES];
+    for &city in &order[1..n] {
+        let back = shared[usize::from(parent[usize::from(city)].0)];
+        shared[usize::from(city)] = back + (on_route >> city & 1) as u8;
+    }
+
+    let mut around = [UNREACHABLE; MAX_CITIES];
+    for (segment, &w) in cost.iter().enumerate().take(board.n_segments) {
+        let (mut x, mut y) = (
+            usize::from(board.seg_a[segment]),
+            usize::from(board.seg_b[segment]),
+        );
+        if w >= UNREACHABLE || reached >> x & 1 == 0 || shared[x] == shared[y] {
+            continue;
+        }
+        if shared[x] > shared[y] {
+            (x, y) = (y, x);
+        }
+        let (first, last) = (usize::from(shared[x]), usize::from(shared[y]));
+        if route[first] == segment
+            || (doubles_locked && usize::from(board.sibling[segment]) == route[first])
+        {
+            continue; // the lost segment itself, or the twin that closes with it
+        }
+        let way = from_a[x] + w + to_b[y];
+        for best in &mut around[first..last] {
+            *best = (*best).min(way);
+        }
+    }
+
+    for (&segment, &best) in route[..len].iter().zip(&around) {
+        if cost[segment] == 0 || best == total {
+            continue; // its own track, or as good a way round
+        }
+        let extra = if best >= UNREACHABLE {
+            UNREACHABLE
+        } else {
+            best - total
+        };
+        each(segment, extra);
+        let twin = board.sibling[segment];
+        if doubles_locked && twin != NO_SIBLING && cost[usize::from(twin)] < UNREACHABLE {
+            each(usize::from(twin), extra);
+        }
+    }
 }
 
 /// Cheapest set of new track connecting every terminal, and whether it is exact.

@@ -33,6 +33,7 @@ from rich.table import Table
 
 from ticket_to_ride.agents.registry import TIERS
 from ticket_to_ride.engine import configurations as all_configurations
+from ticket_to_ride.rl.encode import before_claims
 
 
 class BenchResult(NamedTuple):
@@ -134,10 +135,11 @@ def vecenv_loop(
     The training loop with the policy replaced by a uniformly random legal pick in numpy,
     so what is measured is the environment and the buffers it fills. Phases are timed
     separately because they scale differently: observe is the encoder across the rayon
-    pool, mask and step are cheap, and the pick is Python-side work a policy replaces.
+    pool, mask and step are cheap, and the pick is Python-side work a policy replaces. The
+    observation goes without its last block, which only a route scorer has worked out.
     """
     env = ttr_rust.VecEnv(map_name, n_players, n_envs, seed, track_history=False)
-    obs = np.zeros((n_envs, env.obs_size), dtype=np.float32)
+    obs = np.zeros((n_envs, before_claims(map_name)), dtype=np.float32)
     mask = np.zeros((n_envs, env.n_actions), dtype=np.uint8)
     rng = np.random.default_rng(seed)
     times = [0.0] * 5

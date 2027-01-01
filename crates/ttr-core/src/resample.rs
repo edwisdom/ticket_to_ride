@@ -216,6 +216,30 @@ pub fn resample_from_infoset(
     sampled
 }
 
+/// The same position with the luck still to come dealt again: the order of both decks, and of the
+/// next reshuffle. **What both sides hold stays as it is.**
+///
+/// So this knows more than either player does. It is for judging a decision after the game and
+/// for training, where the positions come from games whose hidden half is known, and never for a
+/// player choosing its move: that is [`resample_from_infoset`].
+pub fn redeal_future(state: &State, rng: &mut Pcg32) -> State {
+    let mut sampled = state.clone();
+    rng.shuffle(&mut sampled.deck[usize::from(state.deck_pos)..usize::from(state.deck_len)]);
+    let mut tickets: Vec<u8> = state.tdeck.to_vec();
+    tickets.retain(|&t| t != NO_TICKET);
+    rng.shuffle(&mut tickets);
+    let mut next = tickets.into_iter();
+    for slot in sampled.tdeck.iter_mut().filter(|t| **t != NO_TICKET) {
+        *slot = next.next().expect("as many tickets as places for them");
+    }
+    let mut word = || u64::from(rng.next_u32()) << 32 | u64::from(rng.next_u32());
+    sampled.rng = Pcg32::seeded(word(), word());
+    // A position, not a replay, like every redeal.
+    sampled.seed = 0;
+    sampled.history.fill(state.space.pass_action);
+    sampled
+}
+
 /// Every ticket `observer` cannot see, in id order, so where each really is leaves no trace.
 pub(crate) fn unseen_tickets(state: &State, observer: usize) -> Vec<u8> {
     let choosing = usize::from(state.cur) == observer;
@@ -779,6 +803,43 @@ mod tests {
             hashes.len() > 1,
             "every determinization was identical; the sampler is not sampling"
         );
+    }
+
+    #[test]
+    fn a_new_future_deals_the_luck_again_and_touches_nothing_else() {
+        let cards_left = |s: &State| {
+            let mut left = s.deck[usize::from(s.deck_pos)..usize::from(s.deck_len)].to_vec();
+            left.sort_unstable();
+            left
+        };
+        let tickets_left = |s: &State| {
+            let mut left = s.tdeck.to_vec();
+            left.retain(|&t| t != NO_TICKET);
+            left.sort_unstable();
+            left
+        };
+        for (map, n) in [("usa", 2), ("usa", 4), ("mini", 2)] {
+            for (seed, depth) in [(1, 0), (2, 25), (3, 90), (4, 160)] {
+                let state = mid_game(map, n, seed, depth);
+                let mut rng = stream(seed, &[Part::Str("future")]);
+                let mut orders = std::collections::HashSet::new();
+                for _ in 0..10 {
+                    let again = redeal_future(&state, &mut rng);
+                    again.validate().unwrap();
+                    for seat in 0..n {
+                        // Right for every seat at once, so nobody's cards or tickets moved.
+                        assert_eq!(again.hand_of(seat), state.hand_of(seat));
+                        assert_eq!(again.tickets_of(seat), state.tickets_of(seat));
+                        assert_consistent(&again, &state, seat).unwrap();
+                    }
+                    assert_eq!(again.offer, state.offer);
+                    assert_eq!(cards_left(&again), cards_left(&state));
+                    assert_eq!(tickets_left(&again), tickets_left(&state));
+                    orders.insert((again.deck, again.tdeck, again.rng.state));
+                }
+                assert_eq!(orders.len(), 10, "{map} {n}P seed {seed} depth {depth}");
+            }
+        }
     }
 
     #[test]

@@ -17,14 +17,17 @@
 //! fragility's searches, every seat's longest trail. [`encode_cached`] keeps it per seat
 //! in an [`EncoderCache`] and skips it whenever a step changed neither -- card draws, about
 //! half of all steps. [`encode`] recomputes everything; the two write identical buffers.
+//! The last block, `claims`, takes twice as much work as all the rest ([`crate::claims`]). A
+//! buffer that ends before it does without, for networks that do not read it.
 
 use crate::board::{
-    CityId, GRAY, MAX_CARD_TYPES, MAX_CITIES, MAX_PLAYERS, MAX_SEGMENTS, MAX_TICKETS, NO_SIBLING,
-    SegmentId, UNREACHABLE,
+    Board, CityId, GRAY, MAX_CARD_TYPES, MAX_CITIES, MAX_PLAYERS, MAX_SEGMENTS, MAX_TICKETS,
+    NO_SIBLING, SegmentId, UNREACHABLE,
 };
+use crate::claims::{Claim, LAID, Track};
 use crate::config::{CLOSED, EMPTY_SLOT, FREE, NOT_TRIGGERED, PHASE_DRAW_SECOND};
 use crate::graph::{
-    Distances, all_pairs, crossing_costs, guided_distance, longest_trail, steiner_cost_with,
+    Distances, all_pairs, crossing_costs, detours, longest_trail, steiner_cost_with,
 };
 pub use crate::obs_spec::spec_for;
 use crate::obs_spec::{
@@ -43,8 +46,23 @@ const TURN_CLIP: f64 = 200.0;
 /// The number of `own_hand` thermometer levels: "at least one" through "at least six".
 const HAND_THERMOMETER_LEVELS: usize = 6;
 
+/// Scales of the `claims` block, which bring its sums near 1: trains saved over several tickets,
+/// points of tickets, and trains times points.
+const SAVED_SCALE: f64 = 5.0;
+const CLAIM_POINTS_SCALE: f64 = 10.0;
+const DETOUR_SCALE: f64 = 30.0;
+
 pub fn observation_size(state: &State) -> usize {
     spec_for(state.board.name).size
+}
+
+/// How many floats each of `rows` observations of `map` gets of a buffer of `len`: all of them, or
+/// those before the `claims`. `None` if it is the wrong size for either.
+pub fn width(map: &str, rows: usize, len: usize) -> Option<usize> {
+    let l = layout_for(map);
+    [l.claims.offset, l.size]
+        .into_iter()
+        .find(|width| len == rows * width)
 }
 
 pub fn obs_version() -> u32 {
@@ -171,6 +189,17 @@ struct Layout {
     my_certain: usize,
     pass_streak: usize,
     turn_unclipped: usize,
+    claims: Blk,
+    open: usize,
+    length: usize,
+    claim_points: usize,
+    saves: usize,
+    finishes: usize,
+    gives_up: usize,
+    detour: usize,
+    cuts_off: usize,
+    meets: usize,
+    joins: usize,
 }
 
 impl Layout {
@@ -324,6 +353,30 @@ impl Layout {
             pass_streak: "pass_streak",
             turn_unclipped: "turn",
         });
+        let (
+            claims,
+            open,
+            length,
+            claim_points,
+            saves,
+            finishes,
+            gives_up,
+            detour,
+            cuts_off,
+            meets,
+            joins,
+        ) = resolve!(spec, "claims", {
+            open: "open",
+            length: "length",
+            claim_points: "points",
+            saves: "saves",
+            finishes: "finishes",
+            gives_up: "gives_up",
+            detour: "detour",
+            cuts_off: "cuts_off",
+            meets: "meets",
+            joins: "joins",
+        });
 
         Self {
             size: spec.size,
@@ -402,6 +455,17 @@ impl Layout {
             my_certain,
             pass_streak,
             turn_unclipped,
+            claims,
+            open,
+            length,
+            claim_points,
+            saves,
+            finishes,
+            gives_up,
+            detour,
+            cuts_off,
+            meets,
+            joins,
         }
     }
 }
@@ -434,8 +498,8 @@ fn layout_for(map: &str) -> &'static Layout {
 /// [`EncoderCache`] reuse it. Fixed-size throughout, so computing one allocates nothing.
 /// My crossing costs and the all-pairs table over them are built once, and every distance
 /// read -- ticket costs, the Steiner DP's terminals, the planned routes, fragility's
-/// guide -- is a row of that table. Neither is kept: only [`offer`] needs them again, and
-/// an offer is open in few positions.
+/// guide -- is a row of that table. Neither is kept: [`offer`] works them out again, for the few
+/// positions with an offer open, and [`Track`] for whoever reads the claims.
 #[derive(Clone, Debug, PartialEq)]
 struct Derived {
     /// Held ticket ids, ascending.
@@ -485,7 +549,7 @@ impl Derived {
                 terminals[n_terminals] = a;
                 terminals[n_terminals + 1] = b;
                 n_terminals += 2;
-                fragility_of[ticket] = fragility(state, &cost, &dist, ticket, trains_supply);
+                fragility_of[ticket] = fragility(board, &cost, &dist, ticket, trains_supply);
             }
         }
         let terminals = &terminals[..n_terminals];
@@ -521,8 +585,8 @@ impl Derived {
     }
 }
 
-/// Everything [`Derived`] is a function of, compared whole: the inputs themselves rather
-/// than a version counter, so nothing ever has to invalidate a cache entry.
+/// Everything [`Derived`] and the `claims` block are functions of, compared whole: the inputs
+/// themselves rather than a version counter, so nothing ever has to invalidate a cache entry.
 #[derive(Clone, Debug, PartialEq)]
 struct Key {
     /// The board's address: boards are `'static`, one per map.
@@ -530,6 +594,8 @@ struct Key {
     n_players: usize,
     doubles_locked: bool,
     seg_owner: [u8; MAX_SEGMENTS],
+    /// They follow from the track in any real game, but not in one a test has put together.
+    trains: [u8; MAX_PLAYERS],
     tickets: u32,
 }
 
@@ -540,6 +606,7 @@ impl Key {
             n_players: state.n_players(),
             doubles_locked: state.rules.doubles_locked,
             seg_owner: state.seg_owner,
+            trains: state.trains,
             tickets: state.tickets[player],
         }
     }
@@ -549,6 +616,29 @@ impl Key {
 struct Entry {
     key: Key,
     derived: Derived,
+    /// The facts of the `claims` block, once a buffer has asked for them.
+    claims: Option<[Claim; MAX_SEGMENTS]>,
+}
+
+/// One seat's part of the cache.
+#[derive(Clone, Debug)]
+struct Remembered {
+    entry: Option<Box<Entry>>,
+    /// What the `claims` block needs of the track alone, and its key, without the tickets: a seat
+    /// with other tickets on the same board starts from here.
+    track: Option<Box<(Key, Track)>>,
+}
+
+const _: () = assert!(
+    size_of::<EncoderCache>() <= 256,
+    "boxed, because `crate::hands` makes caches on the small stacks of worker threads"
+);
+
+impl Remembered {
+    const EMPTY: Self = Self {
+        entry: None,
+        track: None,
+    };
 }
 
 /// The encoder's graph work, remembered per seat -- one of these per environment.
@@ -560,7 +650,7 @@ struct Entry {
 /// games.
 #[derive(Clone, Debug)]
 pub struct EncoderCache {
-    seats: [Option<Entry>; MAX_PLAYERS],
+    seats: [Remembered; MAX_PLAYERS],
     hits: u64,
     misses: u64,
 }
@@ -574,7 +664,7 @@ impl Default for EncoderCache {
 impl EncoderCache {
     pub const fn new() -> Self {
         Self {
-            seats: [const { None }; MAX_PLAYERS],
+            seats: [const { Remembered::EMPTY }; MAX_PLAYERS],
             hits: 0,
             misses: 0,
         }
@@ -590,25 +680,60 @@ impl EncoderCache {
         self.misses
     }
 
-    fn lookup(&mut self, state: &State, player: usize) -> &Derived {
+    /// What `player`'s blocks read of the board, with the facts of `claims` if they are wanted.
+    fn lookup(
+        &mut self,
+        state: &State,
+        player: usize,
+        claims: bool,
+    ) -> (&Derived, Option<&[Claim; MAX_SEGMENTS]>) {
         let key = Key::of(state, player);
-        let slot = &mut self.seats[player];
-        if matches!(slot, Some(entry) if entry.key == key) {
+        let Remembered { entry, track } = &mut self.seats[player];
+        if matches!(entry, Some(entry) if entry.key == key) {
             self.hits += 1;
             debug_assert_eq!(
-                slot.as_ref().map(|entry| &entry.derived),
+                entry.as_ref().map(|entry| &entry.derived),
                 Some(&Derived::compute(state, player)),
                 "the encoder cache disagrees with recomputation"
             );
         } else {
             self.misses += 1;
-            *slot = Some(Entry {
+            *entry = None;
+        }
+        let entry = entry.get_or_insert_with(|| {
+            Box::new(Entry {
                 derived: Derived::compute(state, player),
                 key,
-            });
+                claims: None,
+            })
+        });
+        if claims && entry.claims.is_none() {
+            let bare = Key {
+                tickets: 0,
+                ..entry.key.clone()
+            };
+            if !matches!(track, Some(track) if track.0 == bare) {
+                *track = Some(Box::new((bare, Track::of(state, player))));
+            }
+            let (_, track) = &**track.as_ref().expect("filled above");
+            entry.claims = Some(claims_of(track, state, player));
         }
-        &slot.as_ref().expect("filled above").derived
+        debug_assert!(
+            entry.claims.is_none()
+                || entry.claims == Some(claims_of(&Track::of(state, player), state, player)),
+            "the encoder cache disagrees with recomputation about claims"
+        );
+        (&entry.derived, entry.claims.as_ref().filter(|_| claims))
     }
+}
+
+/// What claiming each segment would change for `player`, given the work for the track alone.
+fn claims_of(track: &Track, state: &State, player: usize) -> [Claim; MAX_SEGMENTS] {
+    track.claims(
+        state.board,
+        state.tickets[player],
+        u16::from(state.trains[player]),
+    )
 }
 
 /// What the blocks read: the board-derived work, and the per-position rest -- seat order and
@@ -785,21 +910,29 @@ pub fn ticket_costs(state: &State, player: usize) -> Vec<(u8, u16)> {
 /// Seat-relative rather than permutation-invariant, which is the right prior: in Ticket to
 /// Ride, who moves before you is decisive.
 ///
+/// `out` may also end where the `claims` start. Then they are not even worked out.
+///
 /// # Panics
-/// If `out` is not exactly the spec's size for this board.
+/// If `out` has any other size ([`width`]).
 pub fn encode(state: &State, player: usize, out: &mut [f32]) {
     let derived = Derived::compute(state, player);
-    encode_with(state, player, &derived, out);
+    let claims =
+        wants_claims(state, out).then(|| claims_of(&Track::of(state, player), state, player));
+    encode_with(state, player, (&derived, claims.as_ref()), out);
+}
+
+fn wants_claims(state: &State, out: &[f32]) -> bool {
+    out.len() > layout_for(state.board.name).claims.offset
 }
 
 /// [`encode`], reusing the graph work `cache` holds for `player` when the board and their
 /// tickets are as they were; the buffer written is identical either way.
 ///
 /// # Panics
-/// If `out` is not exactly the spec's size for this board.
+/// As [`encode`].
 pub fn encode_cached(state: &State, player: usize, out: &mut [f32], cache: &mut EncoderCache) {
-    let derived = cache.lookup(state, player);
-    encode_with(state, player, derived, out);
+    let found = cache.lookup(state, player, wants_claims(state, out));
+    encode_with(state, player, found, out);
 }
 
 /// Where a seat's secrets lie in its own observation: its cards, its tickets and what they
@@ -829,24 +962,29 @@ pub fn encode_private_cached(
     let layout = layout_for(state.board.name);
     assert_eq!(out.len(), layout.size, "a whole observation's buffer");
     out[private_range(state.board.name)].fill(0.0);
-    let view = View::build(state, player, cache.lookup(state, player));
+    let view = View::build(state, player, cache.lookup(state, player, false).0);
     own_hand(&view, state, layout, out);
     tickets(&view, state, layout, out);
     steiner(&view, state, layout, out);
 }
 
-fn encode_with(state: &State, player: usize, derived: &Derived, out: &mut [f32]) {
+fn encode_with(
+    state: &State,
+    player: usize,
+    found: (&Derived, Option<&[Claim; MAX_SEGMENTS]>),
+    out: &mut [f32],
+) {
     let layout = layout_for(state.board.name);
-    assert_eq!(
+    assert!(
+        width(state.board.name, 1, out.len()).is_some(),
+        "buffer holds {} floats, spec needs {}, or {} without the claims",
         out.len(),
         layout.size,
-        "buffer holds {} floats, spec needs {}",
-        out.len(),
-        layout.size
+        layout.claims.offset
     );
     out.fill(0.0);
 
-    let view = View::build(state, player, derived);
+    let view = View::build(state, player, found.0);
     segment_static(&view, state, layout, out);
     segment_dynamic(&view, state, layout, out);
     own_hand(&view, state, layout, out);
@@ -858,6 +996,9 @@ fn encode_with(state: &State, player: usize, derived: &Derived, out: &mut [f32])
     clock(&view, state, layout, out);
     offer(&view, state, layout, out);
     public(&view, state, layout, out);
+    if let Some(facts) = found.1 {
+        claims(facts, state.board, layout, out);
+    }
 }
 
 fn thermometer<T: Copy + Into<u32>>(out: &mut [f32], base: usize, value: u32, buckets: &[T]) {
@@ -1002,56 +1143,29 @@ fn tickets(view: &View, state: &State, l: &Layout, out: &mut [f32]) {
     }
 }
 
-/// Worst extra cost if one enemy claim lands on my cheapest route for this ticket.
+/// Worst extra cost if one enemy claim lands on my cheapest route for this ticket, or the train
+/// supply if it then has none. That separates a safe connection from one hanging on a single
+/// contested edge.
 ///
-/// Measured by re-pricing the route with each of its free segments taken in turn: a
-/// search per segment over my cost table with that one segment priced out, stopped as soon
-/// as the far end is settled. That separates a safe connection from one hanging on a
-/// single contested edge. The search is A* toward the far end, guided by the unblocked
-/// distances already in the view, so a route with a cheap way around explores little.
+/// Each track is lost by itself, also where one claim closes both of a double route. For those it
+/// says too little, and every trained network knows it that way.
 ///
 /// Only for a ticket that is open and alive (`0 < cost < UNREACHABLE`); `Derived::compute`
 /// calls it for no other.
 fn fragility(
-    state: &State,
+    board: &Board,
     cost: &[u16; MAX_SEGMENTS],
     dist: &Distances,
     ticket: usize,
     trains_supply: f64,
 ) -> f64 {
-    let board = state.board;
-    let (a, b) = (board.ticket_a[ticket], board.ticket_b[ticket]);
-    let baseline = dist[usize::from(a)][usize::from(b)];
-
-    // A route visits each city at most once, so it has fewer segments than there are cities.
-    let mut on_path = [0 as SegmentId; MAX_CITIES];
-    let mut n_on_path = 0;
-    walk_route(
-        state,
-        cost,
-        &dist[usize::from(a)],
-        a,
-        b,
-        |segment, owner| {
-            if owner == FREE {
-                on_path[n_on_path] = segment;
-                n_on_path += 1;
-            }
-        },
-    );
-
-    let mut cost = *cost;
-    let mut worst = 0u16;
-    for &segment in &on_path[..n_on_path] {
-        let s = usize::from(segment);
-        let kept = cost[s];
-        cost[s] = UNREACHABLE;
-        let detour = guided_distance(board, &cost, &dist[usize::from(b)], a, b);
-        cost[s] = kept;
-        if detour >= UNREACHABLE {
-            return trains_supply;
-        }
-        worst = worst.max(detour - baseline);
+    let ends = (board.ticket_a[ticket], board.ticket_b[ticket]);
+    let mut worst = 0;
+    detours(board, cost, dist, ends, false, |_, extra| {
+        worst = worst.max(extra);
+    });
+    if worst >= UNREACHABLE {
+        return trains_supply;
     }
     f64::from(worst)
 }
@@ -1265,6 +1379,36 @@ fn public(view: &View, state: &State, l: &Layout, out: &mut [f32]) {
     out[l.public.at(0, l.turn_unclipped)] = (f64::from(state.turn) / TURN_CLIP) as f32;
 }
 
+fn claims(facts: &[Claim; MAX_SEGMENTS], board: &Board, l: &Layout, out: &mut [f32]) {
+    let longest = f64::from(board.max_len);
+    let most = f64::from(board.route_points[usize::from(board.max_len)]);
+    for (segment, fact) in facts.iter().enumerate().take(board.n_segments) {
+        if !fact.open {
+            continue;
+        }
+        let length = board.seg_len[segment];
+        let mut put = |field: usize, value: f64| out[l.claims.at(segment, field)] = value as f32;
+        put(l.open, 1.0);
+        put(l.length, f64::from(length) / longest);
+        put(
+            l.claim_points,
+            f64::from(board.route_points[usize::from(length)]) / most,
+        );
+        put(l.saves, f64::from(fact.saves) / SAVED_SCALE);
+        put(l.finishes, f64::from(fact.finishes) / CLAIM_POINTS_SCALE);
+        put(l.gives_up, f64::from(fact.gives_up) / CLAIM_POINTS_SCALE);
+        for laid in 0..LAID {
+            put(l.detour + laid, f64::from(fact.detour[laid]) / DETOUR_SCALE);
+            put(
+                l.cuts_off + laid,
+                f64::from(fact.cuts_off[laid]) / CLAIM_POINTS_SCALE,
+            );
+        }
+        put(l.meets, f64::from(fact.meets) / 2.0);
+        put(l.joins, f64::from(u8::from(fact.joins)));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1277,11 +1421,17 @@ mod tests {
         // More on USA than the ~2000-2800 PLAN.md §6.1 estimated: the 100x9 required-colour
         // block is the difference, and §6.2 needs it as an input for the colour-symmetry
         // regularizer.
-        assert_eq!(spec_for("usa").size, 3511);
-        assert_eq!(spec_for("mini").size, 1275);
-        // Version 2 ended where the offer starts.
-        assert_eq!(spec_for("usa").block("offer").unwrap().offset, 3355);
-        assert_eq!(spec_for("mini").block("offer").unwrap().offset, 1169);
+        assert_eq!(spec_for("usa").size, 5111);
+        assert_eq!(spec_for("mini").size, 1755);
+        // Version 2 ended where the offer starts, and version 3 where the claims do.
+        for (map, block, offset) in [
+            ("usa", "offer", 3355),
+            ("mini", "offer", 1169),
+            ("usa", "claims", 3511),
+            ("mini", "claims", 1275),
+        ] {
+            assert_eq!(spec_for(map).block(block).unwrap().offset, offset, "{map}");
+        }
     }
 
     #[test]

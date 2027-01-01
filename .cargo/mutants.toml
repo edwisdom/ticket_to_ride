@@ -18,26 +18,22 @@ test_package = ["ttr-core"]
 exclude_re = [
     # dsu_union returns early when ra == rb, so `>` and `>=` differ only where unreachable.
     'graph\.rs:58:11: replace > with >= in dsu_union',
-    # A priced-out segment can never improve a distance (every distance starts at the
-    # sentinel), and a city that cannot reach the target is never expanded either way: its
-    # queue key lies beyond the ring, so it is drawn early and discarded as stale.
-    'graph\.rs:230:41: replace \|\| with && in guided_distance',
     # The rest of a mask is `mask ^ low`; `mask | low` is the whole mask, which only adds
     # overlapping splits -- each an upper bound -- and cannot lower the minimum.
-    'graph\.rs:396:25: replace \^ with \| in steiner_cost_with',
+    'graph\.rs:442:25: replace \^ with \| in steiner_cost_with',
     # `low | s` and `low ^ s` agree: s never holds the lowest terminal.
-    'graph\.rs:401:42: replace \| with \^ in steiner_cost_with',
+    'graph\.rs:447:42: replace \| with \^ in steiner_cost_with',
     # `<` versus `<=` where the two sides are then equal: same value stored, same total.
-    'graph\.rs:453:22: replace < with <= in mst_bound',
+    'graph\.rs:499:22: replace < with <= in mst_bound',
     # Never taking the Eulerian shortcut (the odd-city count gone negative, or `&&`): the
     # exhaustive search returns the same total.
-    'graph\.rs:584:21: replace \+= with -= in Trail::component_longest',
-    'graph\.rs:593:21: replace \|\| with && in Trail::component_longest',
+    'graph\.rs:630:21: replace \+= with -= in Trail::component_longest',
+    'graph\.rs:639:21: replace \|\| with && in Trail::component_longest',
     # `|` versus `^` on bits known to be disjoint: the vertex above bit 32 of the memo key,
     # and an edge bit already known to be clear in `used`.
-    'graph\.rs:638:38: replace \| with \^ in Trail::best_from',
-    'graph\.rs:648:71: replace \| with \^ in Trail::best_from',
+    'graph\.rs:684:38: replace \| with \^ in Trail::best_from',
+    'graph\.rs:694:71: replace \| with \^ in Trail::best_from',
     # Treating an unheld colour's reach as the wilds alone: every reach is `.max(wilds)`
     # afterwards anyway.
-    'obs\.rs:862:22: replace > with >= in segment_dynamic',
+    'obs\.rs:1036:22: replace > with >= in segment_dynamic',
 ]

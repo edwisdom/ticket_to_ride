@@ -39,6 +39,7 @@ from ticket_to_ride.rl import agent
 from ticket_to_ride.rl.agent import Candidate, Explanation, GreedyPolicy, LearnedAgent
 from ticket_to_ride.rl.encode import ticket_fields
 from ticket_to_ride.rl.guess import Guess, Settings
+from ticket_to_ride.rl.playouts import Playouts
 
 #: Late positions in the behaviour probe, one from each game from `agent.PROBE_SEED_ROOT` on.
 #: Fixed, like that probe: changing it makes every look-ahead agent a new player.
@@ -111,13 +112,9 @@ class LookAheadAgent(LearnedAgent):
             raise ValueError(f"{path}: look-ahead plays two-player games only")
         self.rule = rule or RULE
         self.policy = GreedyPolicy(self.net)
-        self.game = ttr_rust.Game(self.contract.map_name, self.contract.n_players)
+        self.playouts = Playouts(self.contract.map_name)
+        self.game = self.playouts.game
         self.guess = Guess(self.net, self.contract.map_name, self.rule.guess)
-        #: Per action, the route it claims; `None` for any other move.
-        self.route = [
-            self.game.decode_action(action).segment
-            for action in range(self.game.num_distinct_actions)
-        ]
         self.game_id = 0
 
     def begin_game(self, seat: int, game_id: int) -> None:
@@ -187,7 +184,7 @@ class LookAheadAgent(LearnedAgent):
         own = int(logits.argmax())
         if min(state.trains) > self.rule.trains:
             return Look(own, own)
-        moves = self._moves(state, logits.numpy())
+        moves = self.playouts.moves(state, logits.numpy())
         if len(moves) == 1:
             return Look(own, own)
 
@@ -205,16 +202,6 @@ class LookAheadAgent(LearnedAgent):
         clear = self._is_clear(win[best] - win[moves.index(own)])
         return Look(moves[best] if clear else own, own, moves, win, margin, guess)
 
-    def _moves(self, state: ttr_rust.State, logits: np.ndarray) -> list[int]:
-        """Every legal move, each route with the one payment the network likes best."""
-        best: dict[tuple[str, int], int] = {}
-        for action in state.legal_actions():
-            route = self.route[action]
-            key = ("move", action) if route is None else ("route", route)
-            if key not in best or logits[action] > logits[best[key]]:
-                best[key] = action
-        return list(best.values())
-
     def _guess(self, state: ttr_rust.State, game_id: int) -> tuple[np.ndarray, np.ndarray] | None:
         """How likely each hand of tickets is to be the other side's; `None` to deal evenly."""
         record = self.game.record(state, state.current_player())
@@ -230,24 +217,13 @@ class LookAheadAgent(LearnedAgent):
     ) -> tuple[np.ndarray, np.ndarray]:
         """`(win, margin)` of every move on the same `n` redeals, a row per move."""
         seat = state.current_player()
+        games: list[ttr_rust.State] = []
         deals = [state.resample_from_infoset(seat, rng, odds) for _ in range(n)]
-        env = ttr_rust.VecEnv.from_states(self.game, deals * len(moves))
-        env.step(np.repeat(moves, n).tolist())
-        obs = np.zeros((env.n_envs, env.obs_size), dtype=np.float32)
-        mask = np.zeros((env.n_envs, env.n_actions), dtype=np.uint8)
-        actions = np.zeros(env.n_envs, dtype=np.int64)
-        while not all(over := env.terminal_flags()):
-            live = np.flatnonzero(np.frombuffer(over, dtype=np.uint8) == 0)
-            env.observe_current(obs)
-            env.legal_masks(mask)
-            actions[live] = self.policy.act_batch(obs[live], mask[live])
-            env.step(actions.tolist())
-
-        returns = np.zeros((env.n_envs, 2), dtype=np.float32)
-        env.returns(returns)
-        win = (returns[:, seat].astype(np.float64) + 1.0) / 2.0
-        scores = np.array(env.final_scores(), dtype=np.float64).reshape(-1, 2)
-        margin = scores[:, seat] - scores[:, 1 - seat]
+        for move in moves:
+            for deal in deals:
+                games.append(deal.clone())
+                games[-1].step(move)
+        win, margin = self.playouts.finish(self.policy, games).seen_from(seat)
         return win.reshape(len(moves), n), margin.reshape(len(moves), n)
 
     def _worth(self, win: np.ndarray, margin: np.ndarray) -> np.ndarray:

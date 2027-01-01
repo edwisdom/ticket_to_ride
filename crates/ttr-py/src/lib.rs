@@ -21,7 +21,7 @@ use ttr_core::config::{END_TRIGGER_TRAINS, RuleConfig};
 use ttr_core::hands;
 use ttr_core::heuristic::{Explanation, Heuristic, HeuristicParams, Tier};
 use ttr_core::record::Record;
-use ttr_core::resample::{Odds, assert_consistent, resample_from_infoset};
+use ttr_core::resample::{Odds, assert_consistent, redeal_future, resample_from_infoset};
 use ttr_core::rng::Pcg32;
 use ttr_core::state::{Game, State};
 use ttr_core::ticket_features;
@@ -76,6 +76,30 @@ unsafe fn writable_slice<'a, T: Element>(
     // SAFETY: see the doc comment above -- checked contiguous, writable, correctly sized,
     // and pinned by the live buffer view.
     Ok(unsafe { std::slice::from_raw_parts_mut(buf.buf_ptr().cast::<T>(), want) })
+}
+
+/// [`writable_slice`] for `rows` observations of `map`, whole or without their `claims`
+/// ([`ttr_core::obs::width`]).
+///
+/// # Safety
+/// As [`writable_slice`].
+unsafe fn writable_observations<'a>(
+    buf: &'a mut PyBuffer<f32>,
+    rows: usize,
+    map: &str,
+) -> PyResult<&'a mut [f32]> {
+    let have = buf.item_count();
+    if ttr_core::obs::width(map, rows, have).is_none() {
+        let spec = ttr_core::obs::spec_for(map);
+        return Err(PyValueError::new_err(format!(
+            "observation buffer holds {have} items, need {rows} rows of {}, or of {:?} without \
+             the claims",
+            spec.size,
+            spec.block("claims").map(|block| block.offset)
+        )));
+    }
+    // SAFETY: the caller's.
+    unsafe { writable_slice(buf, have, "observation") }
 }
 
 create_exception!(
@@ -421,6 +445,15 @@ impl PyState {
         })
     }
 
+    /// The same position with the luck still to come dealt again: the order of both decks and of
+    /// the next reshuffle. What both sides hold stays, so this knows more than either player: for
+    /// judging a decision afterwards and for training, never for choosing a move.
+    fn redeal_future(&self, rng: &mut PyRng) -> Self {
+        Self {
+            inner: redeal_future(&self.inner, &mut rng.inner),
+        }
+    }
+
     /// Check a determinization against the public state it claims to match.
     ///
     /// `self` is the sample, `public` the state it was drawn from. Raises on the first
@@ -672,8 +705,9 @@ impl PyRecord {
 
     /// `ttr_core::hands::encode_decision`: what the other side saw at decision `i` had it held
     /// each of `hands` (uint32) with the first of `cards` (uint8, a row each), then the first of
-    /// `hands` with each of `cards`. Fills `obs` (float32, a row each) and, for each of `cards`,
-    /// a row of `mask` (uint8). Raises `ValueError` for a choice of tickets.
+    /// `hands` with each of `cards`. Fills `obs` (float32, a row each, as long as for
+    /// `observe_current`) and, for each of `cards`, a row of `mask` (uint8). Raises `ValueError`
+    /// for a choice of tickets.
     fn encode_decision(
         &self,
         py: Python<'_>,
@@ -699,13 +733,10 @@ impl PyRecord {
             )));
         }
         let (mut obs, mut mask) = (PyBuffer::<f32>::get(obs)?, PyBuffer::<u8>::get(mask)?);
-        let (size, n) = (
-            ttr_core::obs::observation_size(&decision.before),
-            decision.before.space.n,
-        );
+        let (map, n) = (decision.before.board.name, decision.before.space.n);
         let card_rows = cards.len() / k;
         // SAFETY: `writable_slice` checks them; nothing below runs Python.
-        let obs = unsafe { writable_slice(&mut obs, (hands.len() + card_rows) * size, "obs")? };
+        let obs = unsafe { writable_observations(&mut obs, hands.len() + card_rows, map)? };
         // SAFETY: as above.
         let mask = unsafe { writable_slice(&mut mask, card_rows * n as usize, "mask")? };
         hands::encode_decision(&self.inner, i, &hands, &cards, obs, mask);
@@ -726,15 +757,14 @@ impl PyRecord {
         let (offers, cards) = (offers.to_vec(py)?, cards.to_vec(py)?);
         let opening = &self.inner.opening;
         let k = opening.board.n_card_types;
-        if offers.len() % 3 != 0 || cards.is_empty() || cards.len() % k != 0 {
+        if offers.is_empty() || offers.len() % 3 != 0 || cards.is_empty() || cards.len() % k != 0 {
             return Err(PyValueError::new_err(format!(
                 "need three tickets an offer, and rows of {k} card counts"
             )));
         }
         let (mut obs, mut mask) = (PyBuffer::<f32>::get(obs)?, PyBuffer::<u8>::get(mask)?);
-        let size = ttr_core::obs::observation_size(opening);
         // SAFETY: `writable_slice` checks them; nothing below runs Python.
-        let obs = unsafe { writable_slice(&mut obs, offers.len() / 3 * size, "obs")? };
+        let obs = unsafe { writable_observations(&mut obs, offers.len() / 3, opening.board.name)? };
         // SAFETY: as above.
         let mask = unsafe { writable_slice(&mut mask, opening.space.n as usize, "mask")? };
         hands::encode_opening(&self.inner, &offers, &cards, obs, mask);
@@ -890,20 +920,21 @@ impl PyVecEnv {
 
     /// Fill `out` with every environment's observation for its acting seat.
     ///
-    /// `out` is `n_envs * obs_size` float32s, environment-major, written in place.
+    /// `out` is `n_envs * obs_size` float32s, environment-major, written in place. Or fewer for
+    /// each: the observation up to where its `claims` start, which are then not worked out.
     fn observe_current(&mut self, py: Python<'_>, out: &Bound<'_, PyAny>) -> PyResult<()> {
         let mut buf = PyBuffer::<f32>::get(out)?;
-        let want = self.inner.len() * self.inner.obs_size();
+        let (rows, map) = (self.inner.len(), self.inner.states()[0].board.name);
         // SAFETY: `writable_slice` checks writability, contiguity and length; `buf` keeps
         // the view alive for the whole call.
-        let slice = unsafe { writable_slice(&mut buf, want, "observation")? };
+        let slice = unsafe { writable_observations(&mut buf, rows, map)? };
         // The GIL goes back while encoding: this is the expensive half of a training step
         // and it runs across the rayon pool with no interpreter involvement.
         py.detach(|| self.inner.observe_current(slice));
         Ok(())
     }
 
-    /// Fill `out` with every environment's observation from one fixed seat's view.
+    /// `observe_current` from one fixed seat's view.
     fn observe_seat(
         &mut self,
         py: Python<'_>,
@@ -916,9 +947,9 @@ impl PyVecEnv {
             )));
         }
         let mut buf = PyBuffer::<f32>::get(out)?;
-        let want = self.inner.len() * self.inner.obs_size();
+        let (rows, map) = (self.inner.len(), self.inner.states()[0].board.name);
         // SAFETY: as above.
-        let slice = unsafe { writable_slice(&mut buf, want, "observation")? };
+        let slice = unsafe { writable_observations(&mut buf, rows, map)? };
         py.detach(|| self.inner.observe_seat(player, slice));
         Ok(())
     }

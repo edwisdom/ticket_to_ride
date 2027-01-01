@@ -29,9 +29,9 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from torch import nn
 
 from ticket_to_ride.rl import checkpoint
+from ticket_to_ride.rl.nets import MLPPolicy
 
 #: Seat roles. A frozen opponent's role is its pool id, which is positive.
 LEARNER = 0
@@ -76,7 +76,7 @@ class League:
     #: Pool ids new games may draw (league mode), refreshed by `refresh`.
     drawable: list[int] = field(default_factory=list)
     next_uid: int = 1
-    _nets: dict[int, nn.Module] = field(default_factory=dict)
+    _nets: dict[int, MLPPolicy] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for tier in self.tiers:
@@ -123,7 +123,7 @@ class League:
         picks = self.rng.choice(len(self.pool), size=k, replace=False, p=weights / weights.sum())
         self.drawable = [self.pool[int(i)].uid for i in picks]
 
-    def net(self, uid: int) -> nn.Module:
+    def net(self, uid: int) -> MLPPolicy:
         """A frozen member's network, loaded on first use and kept while in use."""
         net = self._nets.get(uid)
         if net is None:

@@ -29,11 +29,10 @@ from itertools import combinations
 import numpy as np
 import torch
 import ttr_rust
-from torch import nn
 from torch.nn import functional
 
 from ticket_to_ride.rl import nets, ticket_net
-from ticket_to_ride.rl.encode import contract
+from ticket_to_ride.rl.encode import contract, width
 
 
 @dataclass(frozen=True)
@@ -63,7 +62,7 @@ class Settings:
 class Guess:
     """How likely each hand of tickets is to be the other side's, from what a seat has seen."""
 
-    def __init__(self, net: nn.Module, map_name: str, settings: Settings) -> None:
+    def __init__(self, net: nets.MLPPolicy, map_name: str, settings: Settings) -> None:
         self.settings = settings
         self.ours = Ours(net, map_name, settings)
         self.anyone = ticket_net.load()
@@ -90,11 +89,11 @@ class Ours:
     a little off then blames the tickets for it.
     """
 
-    def __init__(self, net: nn.Module, map_name: str, settings: Settings) -> None:
+    def __init__(self, net: nets.MLPPolicy, map_name: str, settings: Settings) -> None:
         assert settings.histories > settings.screen
-        assert isinstance(net, nets.MLPPolicy)
         self.settings = settings
         self.net, self.first, self.rest = net, net.trunk[0], net.trunk[1:]
+        self.width = width(map_name, net.reads)
         self.board = contract(map_name)
         game = ttr_rust.Game(map_name)
         moves = [game.decode_action(action) for action in range(self.board.n_actions)]
@@ -127,11 +126,11 @@ class Ours:
         every offer the other side may have had."""
         tickets = [t for t in range(record.offered.bit_length()) if record.offered >> t & 1]
         offers = np.array(list(combinations(tickets, 3)), np.uint8)
-        obs = np.empty((len(offers), self.board.obs_size), np.float32)
+        obs = np.empty((len(offers), self.width), np.float32)
         mask = np.empty((1, self.board.n_actions), np.uint8)
         record.encode_opening(offers, cards, obs, mask)
-        h = self.net.features(torch.from_numpy(obs))
-        legal, p = self.policy(h[None], mask)
+        seen = torch.from_numpy(obs)
+        legal, p = self.policy(self.net.features(seen)[None], seen, mask)
 
         total = np.zeros(len(hands))
         bits = np.uint32(1) << offers.astype(np.uint32)
@@ -175,23 +174,32 @@ class Ours:
         What it reads is a part for the tickets plus a part for the cards
         (`ttr_core::hands::encode_decision`), and so is what its first layer makes of it. That
         layer runs once for each hand and once for each of `cards`, and the rest of the network
-        on every sum of the two.
+        on every sum of the two. Its route scorer, if it has one, reads nothing of the cards
+        (`encode.route_inputs`) and runs once for each hand too.
         """
         cards, which = np.unique(cards, axis=0, return_inverse=True)  # Many histories agree.
-        obs = np.empty((len(hands) + len(cards), self.board.obs_size), np.float32)
+        obs = np.empty((len(hands) + len(cards), self.width), np.float32)
         mask = np.empty((len(cards), self.board.n_actions), np.uint8)
         record.encode_decision(i, hands, cards, obs, mask)
-        x = self.first(torch.from_numpy(obs)[:, : self.net.obs_size])
+        seen = torch.from_numpy(obs)
+        x = self.first(seen[:, : self.net.obs_size])
         h = self.rest(x[: len(hands)] + (x[len(hands) :] - x[0])[:, None])
-        legal, p = self.policy(h, mask)
+        legal, p = self.policy(h, seen[: len(hands)], mask)
         return p[..., np.searchsorted(legal, claim)].double().numpy()[which]
 
-    def policy(self, h: torch.Tensor, mask: np.ndarray) -> tuple[np.ndarray, torch.Tensor]:
+    def policy(
+        self, h: torch.Tensor, seen: torch.Tensor, mask: np.ndarray
+    ) -> tuple[np.ndarray, torch.Tensor]:
         """The moves that are legal in any row of `mask`, and how likely our network is to make
-        each after `h` (`[rows of mask, any, width]`): `[rows of mask, any, moves]`. The other
-        moves are most of them, and most of the work."""
+        each after `h` (`[rows of mask, hands, width]`), which is what it makes of a hand seen as
+        in `seen` (`[hands, ...]`): `[rows of mask, hands, moves]`. The other moves are most of
+        them, and most of the work."""
         legal = np.flatnonzero(mask.any(0))
         head = self.net.logits
         logits = functional.linear(h, head.weight[legal], head.bias[legal])
-        logits.masked_fill_(torch.from_numpy(mask[:, None, legal] == 0), nets.MASKED)
+        illegal = torch.from_numpy(mask[:, None, legal] == 0)
+        logits.masked_fill_(illegal, nets.MASKED)
+        if self.net.routes is not None and self.net.routes.late(seen).any():
+            logits += self.net.claims(seen, logits, torch.from_numpy(legal))
+            logits.masked_fill_(illegal, nets.MASKED)
         return legal, torch.softmax(logits, -1)

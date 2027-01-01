@@ -21,11 +21,10 @@ from typing import Any
 import numpy as np
 import torch
 import ttr_rust
-from torch import nn
 
 from ticket_to_ride.eval.lockstep import play_lineup
 from ticket_to_ride.rl import checkpoint, nets
-from ticket_to_ride.rl.encode import Contract, contract
+from ticket_to_ride.rl.encode import Contract, contract, width
 from ticket_to_ride.rl.shaping import TicketPotential
 
 #: The behaviour probe: this many seed blocks against H3, both seatings, from this root.
@@ -37,9 +36,12 @@ PROBE_SEED_ROOT = 7_000_000
 class GreedyPolicy:
     """A network as a `BatchPolicy` (`eval/lockstep.py`): numpy in, numpy out."""
 
-    def __init__(self, net: nn.Module, device: str = "cpu") -> None:
+    def __init__(self, net: nets.MLPPolicy, device: str = "cpu") -> None:
         self.net = net
         self.device = device
+
+    def width(self, map_name: str) -> int:
+        return width(map_name, self.net.reads)
 
     @torch.inference_mode()
     def act_batch(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray:
@@ -150,16 +152,17 @@ class LearnedAgent:
         logits, value, margin = self._forward(state)
         probs = torch.softmax(logits, -1)
         legal = int((logits > nets.MASKED / 2).sum())
-        top = torch.topk(probs, min(top_k, legal))
+        # By logit: the probability of a legal move far down is 0, like that of an illegal one.
+        top = torch.topk(logits, min(top_k, legal)).indices.tolist()
         candidates = [
             Candidate(
-                action=int(a),
-                total=float(p),
+                action=a,
+                total=float(probs[a]),
                 rule=None,
-                terms=[("policy", float(p))],
+                terms=[("policy", float(probs[a]))],
                 facts=[("logit", float(logits[a]))],
             )
-            for p, a in zip(top.values, top.indices, strict=True)
+            for a in top
         ]
         clipped = min(max(margin, -0.999999), 0.999999)
         return Explanation(

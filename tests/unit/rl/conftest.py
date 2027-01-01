@@ -13,10 +13,10 @@ def tiny_checkpoint(tmp_path: Path) -> Path:
     """A small, untrained mini network as a self-describing checkpoint."""
     torch = pytest.importorskip("torch")
     from ticket_to_ride.rl import checkpoint, nets  # noqa: PLC0415 -- needs torch
-    from ticket_to_ride.rl.encode import contract  # noqa: PLC0415
+    from ticket_to_ride.rl.encode import before_claims, reading  # noqa: PLC0415
 
     torch.manual_seed(7)
-    terms = contract("mini", 2)
+    terms = reading("mini", before_claims("mini"))
     arch = nets.arch(terms.obs_size, terms.n_actions, [32])
     path = tmp_path / "tiny.pt"
     checkpoint.save(

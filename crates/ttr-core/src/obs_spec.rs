@@ -43,6 +43,7 @@ use std::sync::OnceLock;
 
 use crate::actions::N_KEEP_ACTIONS;
 use crate::board::{Board, FACEUP_SLOTS, MAX_PLAYERS, all_boards};
+use crate::claims::LAID;
 
 /// Bumped whenever the table below changes shape or meaning. Baked into every checkpoint.
 ///
@@ -56,7 +57,10 @@ use crate::board::{Board, FACEUP_SLOTS, MAX_PLAYERS, all_boards};
 ///   tickets on offer to the seat choosing (2 wrote a ticket's details only once it was
 ///   held, so an agent chose its tickets blind); `public` holds the rest of what the seat to
 ///   act can see. `tests/obs_visible.rs` checks that nothing visible is left out.
-pub const OBS_VERSION: u32 = 3;
+/// - **4**: version 3 unchanged, then `claims`: what claiming each segment would change, for
+///   me and for the others. Nothing in it is news, only worked out. It costs more than the
+///   rest, so a buffer that ends before it leaves it out ([`crate::obs::encode`]).
+pub const OBS_VERSION: u32 = 4;
 
 /// Opponent slots are fixed at the maximum table size so one network plays any seat count;
 /// unused slots are zeroed and carry a `present` flag.
@@ -532,6 +536,69 @@ pub const FEATURE_SPEC: &[BlockDef] = &[
             ),
         ],
     },
+    BlockDef {
+        name: "claims",
+        repeat: Repeat::Segments,
+        fields: &[
+            f(
+                "open",
+                Fixed(1),
+                Flag,
+                "I may still claim it and have the trains: all but the cards. Where this is 0, \
+                 so is the rest of the row.",
+            ),
+            f("length", Fixed(1), Ratio, "Trains it takes, normalized."),
+            f("points", Fixed(1), Ratio, "What it scores, normalized."),
+            f(
+                "saves",
+                Fixed(1),
+                Ratio,
+                "Trains my open tickets would no longer need, added up over the tickets.",
+            ),
+            f(
+                "finishes",
+                Fixed(1),
+                Ratio,
+                "Points of my tickets that it would finish.",
+            ),
+            f(
+                "gives_up",
+                Fixed(1),
+                Ratio,
+                "Points of my tickets that I still have the trains for, and then would not.",
+            ),
+            f(
+                "detour",
+                Fixed(LAID),
+                Ratio,
+                "What it would cost the others. Over each of them and every ticket I do not hold \
+                 that it may still finish: the trains it takes to go round this segment, 6 if \
+                 there is no shorter way or none, times the ticket's points, added up. Once for \
+                 all those tickets, then for those with at least a quarter, a half and three \
+                 quarters of the way laid.",
+            ),
+            f(
+                "cuts_off",
+                Fixed(LAID),
+                Ratio,
+                "Points of those of these tickets that they would then not have the trains for, \
+                 by how much is laid in the same way.",
+            ),
+            f(
+                "meets",
+                Fixed(1),
+                Ratio,
+                "How many of its two cities the track of one other seat reaches, halved; the \
+                 most of any.",
+            ),
+            f(
+                "joins",
+                Fixed(1),
+                Flag,
+                "Another seat could join two pieces of its track with it, and has the trains.",
+            ),
+        ],
+    },
 ];
 
 // ---------------------------------------------------------------------------
@@ -658,10 +725,10 @@ mod tests {
 
     /// The layout as blake2b-128 over `map size` / `block count stride offset` /
     /// `field offset width` lines, and the versions signed under it. Versions 1 and 2 shared
-    /// a layout; version 3 keeps it whole as its leading blocks, which the checkpoint loader
-    /// relies on and `tests/unit/rl/test_checkpoint.py` pins.
-    const LAYOUT: &str = "5356c24305a7648805184918c2e075ab";
-    const LAYOUT_VERSIONS: &[u32] = &[3];
+    /// a layout; version 3 keeps it whole as its leading blocks, and version 4 keeps that of 3,
+    /// which the checkpoint loader relies on and `tests/unit/rl/test_checkpoint.py` pins.
+    const LAYOUT: &str = "199fbd08613d99f0771b640bd4c10945";
+    const LAYOUT_VERSIONS: &[u32] = &[4];
 
     #[test]
     fn the_layout_is_the_one_the_corpus_was_signed_under() {
@@ -753,6 +820,8 @@ mod tests {
             assert_eq!(width("clock", "seats"), MAX_PLAYERS);
             assert_eq!(width("offer", "ticket"), board.n_tickets);
             assert_eq!(width("public", "my_certain"), board.n_card_types);
+            assert_eq!(count("claims"), board.n_segments);
+            assert_eq!(width("claims", "detour"), LAID);
 
             let mut at = 0;
             for block in &spec.blocks {

@@ -60,6 +60,10 @@ SEAT_FIELDS = (
 class BatchPolicy(Protocol):
     """A learned player: one action per row of observations and legal masks."""
 
+    def width(self, map_name: str) -> int:
+        """How much of the observation it needs, from the start, in a length `VecEnv` can write."""
+        ...
+
     def act_batch(self, obs: np.ndarray, mask: np.ndarray) -> np.ndarray: ...
 
 
@@ -172,12 +176,14 @@ def _table(
     seats = [p if isinstance(p, str) else "learner" for p in (lineup[i] for i in at)]
     for e in range(blocks):
         env.assign(e, seats)
+    readers = [p for p in lineup if not isinstance(p, str | PositionPolicy)]
+    width = max((p.width(map_name) for p in readers), default=env.obs_size)
     return _Table(
         lineup=index,
         rotation=rotation,
         env=env,
         at=at,
-        obs=np.zeros((blocks, env.obs_size), dtype=np.float32),
+        obs=np.zeros((blocks, width), dtype=np.float32),
         mask=np.zeros((blocks, env.n_actions), dtype=np.uint8),
     )
 

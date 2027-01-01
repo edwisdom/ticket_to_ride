@@ -35,7 +35,7 @@ import ttr_rust
 from torch.nn import functional
 
 from ticket_to_ride.rl import checkpoint, nets
-from ticket_to_ride.rl.encode import KINDS, action_kinds
+from ticket_to_ride.rl.encode import KINDS, action_kinds, before_claims
 from ticket_to_ride.rl.guess import Settings
 from ticket_to_ride.rl.lookahead import RULE
 from ticket_to_ride.rl.ticket_net import WEIGHTS, TicketNet
@@ -89,7 +89,7 @@ def play(
     env = ttr_rust.VecEnv("usa", 2, games, root, track_history=True)
     for e in range(games):
         env.assign(e, [who if who in ttr_rust.tier_names() else "learner" for who in players])
-    obs = np.zeros((games, env.obs_size), np.float32)
+    obs = np.zeros((games, before_claims("usa")), np.float32)
     mask = np.zeros((games, env.n_actions), np.uint8)
     rng = np.random.default_rng(root)
     torch.manual_seed(root)

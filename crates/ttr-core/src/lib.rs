@@ -18,6 +18,7 @@ pub mod actions;
 pub mod arena;
 pub mod board;
 pub mod board_gen;
+pub mod claims;
 pub mod config;
 pub mod graph;
 pub mod hands;

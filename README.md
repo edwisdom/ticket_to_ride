@@ -40,14 +40,16 @@ engine is checked against:
 | Rust, 8 performance cores | 0.021 | ~303,000 |
 | *(the retired Python engine)* | *6.6* | *~980* |
 
-A training step also needs an observation (3,511 floats on USA) and a legal-action mask.
+A training step also needs an observation (5,111 floats on USA) and a legal-action mask.
 The encoder costs 12.0 µs per observation from scratch and 7.1 µs with its per-seat cache,
 on one thread (126.9 before Phase 3.2). `VecEnv` -- one call per batch, buffers written in
 place -- ran observe + mask + step at **~980,000 env-steps/s** over 1024 USA 2P games when
 Phase 3.2 ended (`ttr bench --suite vecenv`). The observation has grown since: side by side,
-version 3 runs about a sixth slower than version 2.
+version 3 runs about a sixth slower than version 2. Version 4 adds what every claim would change,
+which takes twice as long as all the rest. A network that does not read it trains and looks ahead
+without.
 
-On an M2 Max. 405 Rust tests (and 7 `#[ignore]`d sweeps) and 290 Python tests; ttr-core line
+On an M2 Max. 407 Rust tests (and 8 `#[ignore]`d sweeps) and 327 Python tests; ttr-core line
 coverage 96%.
 
 Seven scripted agents, H0–H6, rated over 21,000 paired games in a few seconds. **H3 is the

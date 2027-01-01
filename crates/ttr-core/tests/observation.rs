@@ -236,14 +236,14 @@ fn opponent_slots_are_fixed_so_one_network_plays_any_table() {
 #[test]
 fn the_spec_is_smaller_on_a_smaller_board() {
     assert!(spec_for("mini").size < spec_for("usa").size);
-    assert_eq!(spec_for("usa").size, 3511);
+    assert_eq!(spec_for("usa").size, 5111);
 }
 
 #[test]
 fn the_reported_version_is_the_spec_s() {
-    // What checkpoints and the corpus record; version 3 since the tickets on offer.
+    // What checkpoints and the corpus record; version 4 since what claims would change.
     assert_eq!(obs_version(), ttr_core::obs_spec::OBS_VERSION);
-    assert_eq!(obs_version(), 3);
+    assert_eq!(obs_version(), 4);
 }
 
 // ---------------------------------------------------------------------------
