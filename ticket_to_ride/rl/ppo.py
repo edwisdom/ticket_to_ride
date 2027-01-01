@@ -55,7 +55,8 @@ import torch
 import ttr_rust
 
 from ticket_to_ride.config.device import resolve_device
-from ticket_to_ride.eval import panel
+from ticket_to_ride.eval import ladder, panel
+from ticket_to_ride.eval.lockstep import Player
 from ticket_to_ride.rl import checkpoint, nets
 from ticket_to_ride.rl.agent import GreedyPolicy
 from ticket_to_ride.rl.encode import (
@@ -228,6 +229,10 @@ class TrainConfig:
     #: Checkpoints every evaluation also plays head to head (both greedy). The probe's
     #: target and the league's `init` are added automatically.
     eval_against: tuple[str, ...] = ()
+    #: The folder of the rating ladder's networks (`eval/ladder.py`), USA only. With it every
+    #: evaluation also gives `eval/rating`, the main rating, which then picks `best.pt`.
+    #: Empty: the panel's rating does, as on other maps.
+    ladder: str = ""
     # -- checkpoints
     checkpoint_minutes: float = 15.0
 
@@ -1182,6 +1187,7 @@ class Trainer:
         self.started = time.perf_counter()
         self.last_checkpoint = time.perf_counter()
         self._reference_policies: list[tuple[str, GreedyPolicy]] | None = None
+        self._ladder: list[Player] | None = None
 
     def _network(self, payload: dict[str, Any] | None, resume: bool) -> nets.MLPPolicy:
         """The network this run trains, with the weights of the checkpoint it starts from."""
@@ -1319,11 +1325,25 @@ class Trainer:
                 f"eval/vs_{label}/win": v.win_rate,
                 f"eval/vs_{label}/margin": v.margin,
             }
+        elo, lo, hi = result.elo, result.lo, result.hi
+        if self.cfg.ladder:
+            if self.cfg.map != ladder.MAP:
+                raise ValueError(f"the ladder's networks play {ladder.MAP}, not {self.cfg.map}")
+            if self._ladder is None:
+                self._ladder = ladder.load(self.cfg.ladder, self.device)
+            rated = ladder.rate(
+                GreedyPolicy(self.playing, self.device),
+                self._ladder,
+                seed_root=self.cfg.eval_seed_root,
+                blocks=self.cfg.eval_blocks,
+            )
+            elo, lo, hi = rated.rating, rated.lo, rated.hi
+            metrics |= rated.metrics()
         p = self.progress
-        p.rating = {"elo": result.elo, "lo": result.lo, "hi": result.hi, "step": p.steps}
+        p.rating = {"elo": elo, "lo": lo, "hi": hi, "step": p.steps}
         p.last_eval_step = p.steps
-        if result.elo > p.best_elo:
-            p.best_elo = result.elo
+        if elo > p.best_elo:
+            p.best_elo = elo
             p.evals_since_best = 0
             self._save(self.run.checkpoints / "best.pt")
         else:
@@ -1450,8 +1470,7 @@ class Trainer:
             metrics = self.evaluate()
             print(
                 f"{p.steps:>12,} steps  {self.elapsed() / 60:6.1f} min  "
-                f"elo {metrics['eval/elo']:.0f} [{metrics['eval/elo_lo']:.0f}, "
-                f"{metrics['eval/elo_hi']:.0f}]  "
+                f"rating {p.rating['elo']:.0f} [{p.rating['lo']:.0f}, {p.rating['hi']:.0f}]  "
                 + "  ".join(
                     f"{key.split('/')[1][3:]} {value:.3f}"
                     for key, value in metrics.items()

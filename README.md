@@ -168,7 +168,8 @@ uv run ttr train --opponents frozen:<checkpoint> --steps 30000000   # the exploi
 uv run ttr train --resume runs/<run>                       # `touch runs/<run>/STOP` ends a run
 uv run ttr league --dir runs/league1 --init <checkpoint> --population <a>,<b> --holdout <c>
 make tb                                                    # TensorBoard over runs/
-uv run ttr panel runs/<run>/checkpoints/best.pt            # rating against H3, H5 and H6
+uv run ttr rate ppo:runs/<run>/checkpoints/best.pt         # the main rating, USA 2P: a fixed ladder of networks
+uv run ttr panel runs/<run>/checkpoints/best.pt            # a check against H3, H5 and H6, on the older scale
 uv run ttr arena --agents h3,h5,h6,ppo:runs/<run>/checkpoints/best.pt --blocks 500
 uv run ttr serve --agents h1,h2,h3,h4,h5,h6,ppo:runs/<run>/checkpoints/best.pt
 uv run ttr serve --agents h6,look:runs/<run>/checkpoints/best.pt    # looking ahead: stronger

@@ -16,6 +16,7 @@ import ttr_rust
 pytestmark = pytest.mark.torch
 torch = pytest.importorskip("torch")
 
+from ticket_to_ride.eval import ladder  # noqa: E402
 from ticket_to_ride.rl import checkpoint, nets  # noqa: E402 -- after the torch skip
 from ticket_to_ride.rl.agent import LearnedAgent  # noqa: E402
 from ticket_to_ride.rl.encode import OPENING_HANDS, hidden_tickets  # noqa: E402
@@ -416,6 +417,20 @@ def test_the_policy_can_be_judged_by_another_lambda_than_the_values(tmp_path: Pa
         torch.testing.assert_close(batch.ret, plain.ret)
         torch.testing.assert_close(batch.mret, plain.mret)
         assert lam < 0 or (batch.adv - plain.adv).abs().max() > 0.1
+
+
+def test_with_a_ladder_its_rating_is_recorded_and_picks_the_best(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(ladder, "MAP", "mini")
+    monkeypatch.setattr(ladder, "load", lambda path, device: ["h1"] * len(ladder.LADDER))
+    path = train(tiny(steps=512, ladder="somewhere"), root=tmp_path)
+    evals = read_metrics(path, "eval")
+    assert all("eval/rating_lo" in row and "eval/elo" in row for row in evals)
+    assert evals[-1]["eval/best_elo"] == max(row["eval/rating"] for row in evals)
+    monkeypatch.setattr(ladder, "MAP", "usa")
+    with pytest.raises(ValueError, match="play usa"):
+        train(tiny(steps=512, ladder="somewhere"), root=tmp_path)
 
 
 # -- the guess at the other side's tickets ---------------------------------------------------

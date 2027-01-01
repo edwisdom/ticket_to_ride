@@ -15,7 +15,7 @@ from ticket_to_ride.cli.cmd_bench import bench_command
 from ticket_to_ride.cli.cmd_cloud import cloud_app
 from ticket_to_ride.cli.cmd_map import map_command
 from ticket_to_ride.cli.cmd_serve import serve_command
-from ticket_to_ride.cli.cmd_train import league_command, panel_command, train_command
+from ticket_to_ride.cli.cmd_train import league_command, panel_command, rate_command, train_command
 
 app = typer.Typer(
     name="ttr",
@@ -47,6 +47,7 @@ app.command("arena")(arena_command)
 app.command("leaderboard")(leaderboard_command)
 app.command("serve")(serve_command)
 app.command("train")(train_command)
+app.command("rate")(rate_command)
 app.command("panel")(panel_command)
 app.command("league")(league_command)
 app.add_typer(cloud_app, name="cloud")

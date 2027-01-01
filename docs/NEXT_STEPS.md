@@ -34,6 +34,19 @@ DeepTTR's small network it won 59 of 100 games when that looked ahead too.
 **Training still makes the full agent better,** not only the network in it. On the same 2,000 games against DeepTTR's
 large network, the full agent won 66% with the third night's network and 58% with the second night's.
 
+**Our main rating** comes from games between our own networks and DeepTTR, with DeepTTR's large network fixed at 2200. It
+replaces the one from the scripted bots, which couldn't tell our three nights apart. No DeepTTR rated here looks ahead.
+
+| | Alone | Looking ahead and guessing tickets |
+|---|---|---|
+| First night | 2036 | not played |
+| Second night | 2112 | 2261 |
+| Third night | 2155 | 2317 |
+| DeepTTR's small network | 2141 | not rated |
+| H6, our best scripted bot | 1706 | |
+
+`uv run ttr rate ppo:<network>` gives the number for a new one.
+
 | Average per game | Our new network | DeepTTR | You, against H6 |
 |---|---|---|---|
 | Points from routes | 88 | 78 | 86 |
@@ -188,6 +201,8 @@ Both can be reached only from this laptop. Adding `--host 0.0.0.0` opens one to 
 Wi-Fi, with no password.
 
 ## Keep these files safe
+
+The six networks behind the main rating are in `runs/ladder` of the main checkout, also outside git.
 
 All three nights' networks, everyone's games, the matches against DeepTTR and a copy of October's runs are in
 one git-ignored folder: `runs/` in the worktree `.claude/worktrees/eager-driscoll-1a583f`. The second night's

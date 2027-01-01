@@ -1,4 +1,4 @@
-"""`ttr train` and `ttr panel`: PPO training (Phase 6) and a learned agent's panel rating.
+"""`ttr train`, `ttr rate` and `ttr panel`: PPO training (Phase 6) and an agent's rating.
 
 torch is imported inside the commands, never at module level, so `ttr --help` stays instant
 and everything else works without the `rl` extra.
@@ -7,6 +7,7 @@ and everything else works without the `rl` extra.
     ttr train --name league --opponents league --init runs/<run>/checkpoints/best.pt
     ttr train --name probe --opponents frozen:runs/<run>/checkpoints/best.pt --steps 30000000
     ttr train --resume runs/<run>
+    ttr rate ppo:runs/<run>/checkpoints/best.pt
     ttr panel runs/<run>/checkpoints/best.pt --blocks 1000
     ttr panel look:runs/<run>/checkpoints/best.pt --blocks 100
     ttr league --dir runs/league1 --init <checkpoint> --population <a>,<b> --holdout <c>
@@ -75,6 +76,36 @@ def train_command(
     train(cfg.with_overrides(pairs), resume=resume)
 
 
+def rate_command(
+    agent: Annotated[
+        str, typer.Argument(help="ppo:<checkpoint>, look:<checkpoint>, or a scripted bot.")
+    ],
+    blocks: Annotated[int, typer.Option("--blocks", help="Decks per opponent.")] = 1000,
+    seed_root: Annotated[
+        int, typer.Option("--seed-root", help="Block seeds are seed-root + i.")
+    ] = 2_000_000_000,
+) -> None:
+    """Rate an agent on the main scale: two players, USA, against a fixed ladder of networks."""
+    from ticket_to_ride.eval import ladder  # noqa: PLC0415
+
+    networks = ladder.load(ladder.folder())
+    result = ladder.rate(parse_spec(agent).player(), networks, seed_root=seed_root, blocks=blocks)
+    console = Console()
+    table = Table(title=f"{agent}: {result.rating:.0f} [{result.lo:.0f}, {result.hi:.0f}]")
+    for column in ("opponent", "its rating", "score", "95% CI", "margin", "games"):
+        table.add_column(column, justify="right")
+    for rung, v in zip(ladder.LADDER, result.versus, strict=True):
+        table.add_row(
+            v.opponent,
+            f"{rung.rating:.0f}",
+            f"{v.score:.3f}",
+            f"[{v.lo:.3f}, {v.hi:.3f}]",
+            f"{v.margin:+.1f}",
+            str(v.games),
+        )
+    console.print(table)
+
+
 def panel_command(
     agent: Annotated[
         str, typer.Argument(help="A checkpoint written by `ttr train`, or look:<checkpoint>.")
@@ -90,7 +121,9 @@ def panel_command(
         str, typer.Option("--panel", help="Comma-separated tiers; must include h3.")
     ] = "h3,h5,h6",
 ) -> None:
-    """Rate a learned agent against a panel of heuristics, both seatings of every block.
+    """Check a learned agent against a panel of heuristics, both seatings of every block.
+
+    For the main rating use `ttr rate`: this one no longer tells strong networks apart.
 
     Nothing is recorded: `ttr arena --agents h3,...,ppo:<checkpoint>` puts a learned agent
     on the leaderboard.

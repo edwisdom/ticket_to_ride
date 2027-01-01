@@ -185,6 +185,17 @@ training, and won 50.6 ± 0.4 in 100 at best. The rule would also cost a fifth o
 again. *What we learned:* the first measurement says how steep the hill is, the played step how high. The step takes two
 minutes, so next time it comes first.
 
+**Rate against our own networks, not the scripted bots** (Jan 1). All three nights win 94.5% against H3, yet the third
+beats the first 68% of the time. So the old rating stood still while the agents got better. Edwin asked for a number that
+visibly rises, and whether in-between opponents were missing. *What we found:* partly. The bigger trouble is that the
+bots beat each other in circles. October's rusher beats H3 97% of the time. An early snapshot of the first night only
+breaks even with H3, and beats the rusher 80% of the time. No single number fits that, and with the bots in the pool some
+predictions were 30 points off. *What we chose:* six of our networks with fixed ratings, three of them snapshots from the
+first night, fitted together with DeepTTR, whose large network is set to 2200. Predicted win rates then miss the real
+ones by 1.6 points on average. The nights come out at 2036, 2112 and 2155. *Cost:* a new scale, not comparable with any
+older number here. Bots can be placed on it (H6 1706, H3 1630), but that only says how they do against our networks: H6
+beats H3 88% of the time, and the scale says 61%.
+
 **Play every game in both engines at once** (Dec 31). To play DeepTTR, both programs get the same deal, each
 reads the game from its own engine, and every card, legal move and score is compared as they go. *Cost:* a
 small patch to our copy of its engine. *How it turned out:* no unexplained difference in 4,900 games, and

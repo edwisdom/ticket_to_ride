@@ -5,6 +5,26 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2027-01-01 — The main rating comes from a fixed ladder of networks
+
+`eval/ladder.py` and `ttr rate` rate an agent on USA with two players against six fixed networks. The panel
+(`ttr panel`, H3, H5, H6) stays as a check that nothing broke and for other maps.
+
+- **The scale.** One Bradley-Terry fit over 6,000 games for each pair of the six, and their matches against DeepTTR
+  (500 to 3,000 games each). DeepTTR's large network, not looking ahead, is 2200. The six: 1663, 1889, 1987 (the first
+  night at 0.66, 1.03 and 1.39 billion decisions), 2036, 2112 and 2155 (the three nights), each ± 10 or less.
+- **They are fixed.** A newcomer's rating is the only thing fitted, so nobody moves the scale. Each file is checked by its
+  hash. When an agent beats the top rung nine times in ten, add a stronger one, rated on this same scale.
+- **Training.** With `ladder=<folder>` each check also logs `eval/rating`, and that picks `best.pt`.
+- **The files** are in `runs/ladder` of the main checkout; worktrees find them there.
+- **The scripted bots on it:** H6 1706, H4 1678, H5 1670, H3 1630, H2 1441, the October rusher 1456. Rated by each network
+  on its own they move by about 100 to 180 points. H1 and H0 win too rarely to rate.
+- The full agents' 2261 and 2317 come from DeepTTR's matches only.
+
+The scripts of the first fit are in `runs/2027-01-01-ratings` of the worktree `eager-driscoll-1a583f` (not in git).
+
+---
+
 ## 2027-01-01 — The next night's recipe passes its trial, and a rule that all routes share doesn't pay yet
 
 The new way of learning that the entry below proposes was tried against the old one. It is a little stronger for the
