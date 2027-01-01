@@ -5,6 +5,176 @@ session. Decisions that deviate from [PLAN.md](PLAN.md) belong here, with the re
 
 ---
 
+## 2027-01-01 — A bolder look-ahead, and lessons about routes
+
+Edwin asked what holds the bot back most, and for the best idea to be built. Two things are built, both off by default:
+a bolder rule for look-ahead, and lessons that teach the network late claims it never tries. The report with the ranking
+and the tests to run next is `runs/2027-01-01-what-next/report.md` in the worktree `strongest-bot-13a6ed` (not in git).
+
+### Where the games with DeepTTR are lost
+
+Found in the 250 deals that our versions have all played against DeepTTR's large network (our own last turn: in 500).
+The rows overlap, so they don't add up.
+
+| games lost in 100 | our network alone | the full agent |
+| --- | --- | --- |
+| which route to claim, once a side is down to 30 trains | 22 ± 4 | 6 ± 5, by not knowing the tickets |
+| dearer tickets, which DeepTTR chooses and finishes | 10 ± 5 | not measured |
+| moves before 30 trains, as far as today's look-ahead can tell | 3 ± 2, by its playouts | 1 ± 4 |
+| our own last turn | 2 ± 1 | 0 |
+
+**Training does not find the late claims by itself.** Of the 1,085 moves that look-ahead played instead of the network's
+own in 500 games, six in ten had less than 1 chance in 100,000 of being tried. After 1.87 billion more decisions the
+third night's network gives them no more: 64% of them have less than that, where it was 62%.
+
+### A bolder look (`lookahead.BOLD`)
+
+Look-ahead leaves the network's move only for 5 wins in 100 more and 2.5 standard errors. That was set on 30 December,
+when it still dealt the other side random tickets and its playouts promised 83 wins in 100 where games gave 50. Since it
+guesses the tickets they promise 57, and nobody had set the rule again. On 100 redeals one standard error is 5 wins in
+100, so in truth a move had to look 12 better.
+
+BOLD spends as many playouts on telling the best moves apart: after the same screening the best ten get 20 redeals, the
+best five of those 40 more and the best two 60 more. Then it plays whichever won most. On 175 late positions out of 86
+games with DeepTTR, each rule judged by redeals that it had not used itself:
+
+| rule | playouts a look | changes the move | wins gained in 100 looks |
+| --- | --- | --- | --- |
+| today's | 1,180 | 18% | 3.1 ± 1.2 |
+| today's, and the best simply wins | 1,180 | 59% | +1.1 ± 0.4 on that |
+| **BOLD** | 1,170 | 62% | **+1.4 ± 0.4** |
+| BOLD with half the playouts | 590 | 55% | +0.9 ± 0.3 |
+| BOLD with nearly three times as many | 3,080 | 66% | +1.8 ± 0.6 |
+
+These are the bot's own forecasts, and they flatter: by them today's rule should gain 42 games in 100, and matches say
+22.
+
+**It could start earlier.** Looking from the first move won no more games than looking from 30 trains (59.8 and 59.2%).
+But today's rule hardly changes an early move, so that could not have shown much. The same forecasts by stage:
+
+| trains of the side with fewest | our decisions in a game | today's rule | BOLD |
+| --- | --- | --- | --- |
+| 45–43 | 32 | 0.0 ± 0.1 | 0.4 ± 0.7 |
+| 42–37 | 4 | 0.5 ± 0.7 | 1.1 ± 1.0 |
+| 36–31 | 3 | 1.4 ± 1.4 | 3.0 ± 1.8 |
+| 30–0 | 14 | 3.1 ± 1.2 | 4.5 ± 1.3 |
+
+(Wins gained in 100 looks. 127, 81, 62 and 175 positions.) Starting at 42 trains takes 2.4 times the playing out of
+starting at 30; starting at the first move 14 times.
+
+**It also trusts our own network less about strangers.** The guess at the tickets mixes two answers: what our network
+makes of the other side's play ("with this hand, would I have done that?"), and what a small network knows of anyone who
+lays track for tickets. Our network's answer counts for as much as it explains the play, against a stranger whose every
+claim has a chance of e^-4. DeepTTR plays enough like our network to be half taken for it: a third of the guess came
+from our network, and was worse than nothing. With e^-3 that is gone, and our own network is still known when it plays.
+At late decisions, the chance that the guess gives to the hand really held (geometric mean):
+
+| the other side | decisions | asking both, e^-4 (today) | asking both, e^-3 (BOLD) | the small network alone |
+| --- | --- | --- | --- | --- |
+| DeepTTR's large network | 300 | 1 in 174 | **1 in 128** | 1 in 118 |
+| our own network | 200 | 1 in 4.3 | 1 in 4.4 | 1 in 40 |
+| people | 120 | 1 in 19 | 1 in 18 | 1 in 18 |
+| H6 | 150 | 1 in 106 | 1 in 106 | 1 in 106 |
+
+Dealt evenly it is 1 in 1,420 against DeepTTR. e^-3 was chosen by our own network's claims, nine in ten of which average
+more than e^-2.3 a game, not by DeepTTR's.
+
+**In games it has hardly been tried.** Before it had its new guess, BOLD won 65 of 100 games against DeepTTR's large
+network, and today's rule 64 on the same deals. That difference, +1 ± 11, says nothing yet. The test that decides is
+fixed in the report: 2,000 games each on new deals, about 3 hours on a free laptop.
+
+### What training can do now
+
+- **The observation is version 4.** After everything it had comes `claims`, a row for each route with what claiming it
+  would change: the trains it saves on my tickets, the points it finishes or gives up, how far round the other side
+  would have to go for the tickets it may hold, the points that puts out of its reach, and whether it touches or joins
+  its track (`crates/ttr-core/src/claims.rs`). It names no hidden ticket: it counts every ticket the seat does not hold
+  itself, four times over by how much shorter its way has become. Networks from before read only what they know, and for
+  them it isn't worked out.
+- **`route_scorer`: one small network for every route** (`nets.RouteScorer`). Ours has weights of its own for each of
+  the 100 routes, so it has to meet a situation on every one of them to learn what to do there. The scorer reads a
+  route's row and the public state of play, and says two things: what to add to the network's liking of the route, and
+  how much more that liking is to count. It starts at zero, so a network that gains one plays on as it did, and it
+  speaks only from 30 trains on.
+- **`lessons`: what moves led to that self-play never makes** (`rl/lessons.py`). In some of the positions its games
+  reach, 13 moves each are played on to the end, by the same network in both seats and with the same luck to come. After
+  each update the scorer takes one step towards the results, by least squares. Nothing else in the network learns from
+  them, and the scorer learns from nothing else.
+
+No night has been trained with these yet. The graphics chip was busy, so they have run only in small tests on the
+processor.
+
+### What the scorer is worth
+
+Taught outside training, on 56,000 lessons from the champion's own self-play, and played on deals it had not met:
+
+| | with the scorer | without, on the same deals |
+| --- | --- | --- |
+| our network against the same network without it, 4,000 games | 57.6 ± 1.2% | |
+| against DeepTTR's small network, 500 games | 57.8 ± 4.1% | 44.2 ± 4.2% |
+| against DeepTTR's large network, 300 games | 41.7 ± 5.1% | 40.7 ± 5.2% |
+
+- **It gets in the other side's way.** The small network's tickets bring it 14.8 points a game instead of 31.1: it
+  finishes 2.0 of them, not 2.7, and misses 0.8, not 0.4. Our own routes score 3.5 points less. An earlier form did the
+  same (58.2 ± 4.2%).
+- **Against the large network hardly any of the gain is left in wins:** +1.0 ± 6.2 in 100, where it is +13.6 ± 5.1
+  against the small one. Its tickets do bring it 22.6 points a game instead of 32.3, and our average margin is −1.2
+  points instead of −7.1 (+6.0 ± 3.4).
+- **It learns other moves than look-ahead finds.** Of the moves that look-ahead changes in games with DeepTTR, the
+  taught network makes 7% by itself.
+- **Look-ahead sees nothing in its other moves.** By the playouts they are worth −0.6 ± 1.2 wins in 100 looks, and
+  starting the look from the moves of two earlier forms was worth −1.2 ± 1.7 and −2.8 ± 1.7 wins in 100 games.
+- **The playouts may be wrong about them.** From 425 late positions, played on with the real hands, DeepTTR's tickets
+  bring it 19.5 points, because our network plays its seat: it draws no more tickets and misses more of those it has. In
+  the real games from there they brought 34.0. (The third night's network makes 21.6 in that seat, the first night's
+  16.4.) So only a match can tell what the full agent gains from the taught network. In a first 50 games against the
+  large network, look-ahead that starts from the taught network's move won 31, as today's agent had on the same deals.
+- **It does not make dear tickets pay.** With an earlier form in both seats, each side finished 1.4 tickets instead of
+  1.6. So train it only together with `random_opening_keeps`.
+
+### What did not work, and why
+
+- **Teaching the whole network.** Outside training, from 20,000 lessons, it learned nothing that held for other
+  positions. And when the first version in the trainer still sent the lessons through the whole network, 200 steps on
+  them alone left one that won 37% against what it had been.
+- **A scorer with one number.** When it could only add to the network's liking it won 46 to 55%, where two numbers won
+  57%. The network knows things about a route that the facts don't tell.
+- **Judging by lessons kept back.** Of two scorers with the same gain on them, one won 57% of its games and the other
+  50%. Only games tell.
+- **Letting it speak before 30 trains.** There are no lessons from there. It cost the first form 3.6 ± 1.8 games in 100,
+  and the form that is built 0.7 ± 1.5.
+- **Other players in the playouts.** With H5 and H6 in the other seat, look-ahead chose worse moves: −3.4 ± 2.9 wins in
+  100 decisions (150 decisions against DeepTTR's small network).
+- **Counting points instead of wins in the playouts.** 425 late positions were played on twice with the same move: by
+  the playouts, and in our plain network's real games against DeepTTR. The wins of 32 playouts foretell how the real
+  game ended better than their margins do, and the margins add nothing to the wins.
+- **Asking the network that plays for the other side's tickets.** The output that `guess_coef` teaches is no help to
+  look-ahead. At 498 late decisions against DeepTTR it gives the hand really held 1 chance in 400, where the small
+  network of `ticket_net.py` gives 1 in 130, and the two together do no better than the small one alone. (Measured on
+  the third night's network after 1.45 billion decisions.)
+- **Fitting the small ticket guesser again.** On 20,000 games of the third night's network, with openings at random and
+  with players who draw later and keep the tickets that suit their track, it knows DeepTTR no better (e^0.04 ± 0.05
+  times the chance for the real hand), nor people (e^−0.10 ± 0.17). The present file stays.
+
+### Also changed
+
+- **A plain network could make the review fail.** `LearnedAgent.explain` ranked moves by their probability, which is 0
+  for a legal move far enough down, so that move was missing and look-ahead's explanation of it stopped with an error.
+  It ranks by logit now.
+- **A new run keeps the scorer** of the checkpoint it starts from, without being asked to.
+
+### Checks
+
+- **407 Rust tests and the 8 sweeps, 328 Python tests,** ruff, `ty` and clippy. `claims.rs` is in the list for the
+  mutation tests, but they have not been run on it.
+- **Every game in the corpus went as before** (`gen-corpus --check --play-only`, all seven files); then it was signed
+  for version 4 and checked whole.
+- **With the options off nothing changes.** Four short training runs (against scripts, in the league, against a frozen
+  network, with a population) end with the weights they ended with before, to the bit. Six older networks and the
+  look-ahead agent keep their content addresses, and today's agent replays four of its games with DeepTTR move for move.
+
+---
+
 ## 2027-01-01 — A third night, with hands the network would not pick
 
 DeepTTR's network beats ours because it takes bigger tickets and finishes them
