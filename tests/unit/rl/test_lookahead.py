@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import random
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -24,13 +25,14 @@ from ticket_to_ride.eval.lockstep import play_lineup  # noqa: E402
 from ticket_to_ride.rl import lookahead, ticket_net  # noqa: E402
 from ticket_to_ride.rl.agent import LearnedAgent  # noqa: E402
 from ticket_to_ride.rl.guess import Guess, Settings  # noqa: E402
-from ticket_to_ride.rl.lookahead import LookAheadAgent, Rule  # noqa: E402
+from ticket_to_ride.rl.lookahead import BOLD, LookAheadAgent, Rule  # noqa: E402
 from ticket_to_ride.ui.web import glossary  # noqa: E402
 
 if TYPE_CHECKING:
     from fastapi.testclient import TestClient
 
 QUICK = Rule(trains=12, screen=2, deals=6, guess=Settings(histories=4))
+NARROWING = replace(QUICK, deals=2, then=((3, 2), (1, 2)), min_gain=0.0, min_errors=0.0)
 
 
 def _positions(bot: LookAheadAgent, seed: int) -> list[ttr_rust.State]:
@@ -44,13 +46,14 @@ def _positions(bot: LookAheadAgent, seed: int) -> list[ttr_rust.State]:
     return out
 
 
+@pytest.mark.parametrize("rule", [QUICK, NARROWING])
 def test_a_decision_does_not_change_when_only_hidden_things_do(
-    tiny_checkpoint: Path, monkeypatch: pytest.MonkeyPatch
+    tiny_checkpoint: Path, monkeypatch: pytest.MonkeyPatch, rule: Rule
 ) -> None:
     """The other side's cards and tickets and the deck, dealt again: the same move for the same
     seed, and every playout behind it ends the same. (`resample.rs` tests that a redeal keeps
     nothing real, the next reshuffle's order included; `record.rs`, that a record does not.)"""
-    bot = LookAheadAgent(tiny_checkpoint, QUICK)
+    bot = LookAheadAgent(tiny_checkpoint, rule)
     rng = ttr_rust.Rng.stream(0, "hidden")
     looked, changed = 0, Counter[str]()
     for seed in range(3):
@@ -62,8 +65,8 @@ def test_a_decision_does_not_change_when_only_hidden_things_do(
                 patch.setattr(ttr_rust.Game, "record", lambda *_, record=record: record)
                 dealt = bot.look(other, seed)
             assert (real.chosen, real.own, real.moves) == (dealt.chosen, dealt.own, dealt.moves)
-            assert np.array_equal(real.win, dealt.win)
-            assert np.array_equal(real.margin, dealt.margin)
+            assert np.array_equal(real.win, dealt.win, equal_nan=True)
+            assert np.array_equal(real.margin, dealt.margin, equal_nan=True)
             if real.moves:
                 looked += 1
                 changed["hand"] += other.hand_of(1 - me) != state.hand_of(1 - me)
@@ -142,6 +145,40 @@ def test_it_leaves_the_networks_move_only_for_a_clear_gain(
     assert everything > 6 and screened == 12 and final == (6, 100)
 
 
+def test_later_rounds_go_on_with_the_best_and_count_every_redeal_since_the_screening(
+    tiny_checkpoint: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bot = LookAheadAgent(tiny_checkpoint, replace(BOLD, trains=20))
+    state = next(s for s in _positions(bot, 3) if len(s.legal_actions()) > 20)
+    own = LearnedAgent(tiny_checkpoint).act(state)
+    rounds = []
+
+    def play_out(
+        state: ttr_rust.State, moves: list[int], n: int, rng: ttr_rust.Rng, odds: None
+    ) -> tuple[np.ndarray, np.ndarray]:
+        # One move wins 2 games in 3 and another half of them, until the last round: there the
+        # second does better, but not by enough to catch up.
+        rounds.append((moves, n))
+        best, second = [move for move in rounds[0][0] if move != own][-2:]
+        wins = {best: n // 2, second: n // 2 + 3} if n == 60 else {best: 2 * n // 3, second: n // 2}
+        won = [wins.get(move, 0 if move == own else n // 4) for move in moves]
+        return np.array([[1.0] * w + [0.0] * (n - w) for w in won]), np.zeros((len(moves), n))
+
+    monkeypatch.setattr(bot, "_play_out", play_out)
+    look = bot.look(state, 3)
+    everything, first, second, last = (moves for moves, _ in rounds)
+    assert [n for _, n in rounds] == [12, 20, 40, 60] and len(everything) > 11
+    assert [len(first), len(second), len(last)] == [11, 6, 3]
+    # The network's own move, the worst of them all, stays to be compared with.
+    best, runner_up = [move for move in everything if move != own][-2:]
+    assert last == [best, runner_up, own] and set(last) < set(second) < set(first)
+    assert look.chosen == best and look.own == own and look.moves == first
+    assert dict(zip(look.moves, np.isfinite(look.win).sum(axis=1).tolist(), strict=True)) == {
+        move: 120 if move in last else 60 if move in second else 20 for move in first
+    }
+    assert np.nansum(look.win[look.moves.index(best)]) == 13 + 26 + 30
+
+
 def test_a_gain_counts_only_if_it_is_large_and_more_than_luck(tiny_checkpoint: Path) -> None:
     clear = LookAheadAgent(tiny_checkpoint)._is_clear
     steady = np.array([1.0] * 8 + [0.0] * 92)
@@ -152,6 +189,9 @@ def test_a_gain_counts_only_if_it_is_large_and_more_than_luck(tiny_checkpoint: P
     assert clear(steady) and not clear(noisy)
     # As sure as the first, and only 0.04.
     assert small.mean() == pytest.approx(0.04) and not clear(small)
+    # The bold rule takes any gain at all.
+    bold = LookAheadAgent(tiny_checkpoint, BOLD)._is_clear
+    assert bold(noisy) and bold(small) and not bold(0 * small) and not bold(-small)
 
 
 def test_a_playout_is_the_plain_agents_own_game_from_there(tiny_checkpoint: Path) -> None:
@@ -195,8 +235,11 @@ def test_asking_again_in_any_order_gets_the_same_answers(tiny_checkpoint: Path) 
     )
 
 
-def test_it_explains_what_it_plays_in_words_the_glossary_has(tiny_checkpoint: Path) -> None:
-    bot = LookAheadAgent(tiny_checkpoint, QUICK)
+@pytest.mark.parametrize("rule", [QUICK, NARROWING])
+def test_it_explains_what_it_plays_in_words_the_glossary_has(
+    tiny_checkpoint: Path, rule: Rule
+) -> None:
+    bot = LookAheadAgent(tiny_checkpoint, rule)
     bot.begin_game(0, 4)
     rules = set()
     for state in _positions(bot, 4)[::3]:

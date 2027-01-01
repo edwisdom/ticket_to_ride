@@ -10,7 +10,9 @@ either side is down to 30 trains, and from then on:
    redeals, so moves are compared on the same luck.
 2. Every move gets 12 redeals. The best five, and the network's own, get 100 fresh ones.
 3. It leaves the network's move only for one that wins at least 5 games in 100 more, and by
-   more than 2.5 standard errors.
+   more than 2.5 standard errors. Those numbers are from before the guess, when the playouts
+   promised 83 wins in 100 where games gave 50. With it they promise 57, and a bolder rule is
+   on trial (`BOLD`).
 
 With the tickets dealt evenly it scored 0.66 against the same network that does not look ahead,
 and gained next to nothing against H6. With the guess it scores 0.72 against itself dealt evenly,
@@ -58,6 +60,10 @@ class Rule:
     finalists: int = 5
     #: Fresh redeals for those.
     deals: int = 100
+    #: More rounds after that one, each with fewer moves and more redeals to tell them apart:
+    #: how many of the best go on, besides the network's own, and how many more redeals they
+    #: get. All the redeals since the screening count.
+    then: tuple[tuple[int, int], ...] = ()
     #: The gain in win rate it takes to change the move, and in standard errors of the gain.
     min_gain: float = 0.05
     min_errors: float = 2.5
@@ -69,18 +75,24 @@ class Rule:
 
 RULE = Rule()
 
+#: On trial, and played only by who asks for it: as many playouts, spent on telling the best moves
+#: apart, and then it plays whichever won most (docs/WORKLOG.md, 2027-01-01).
+BOLD = Rule(finalists=10, deals=20, then=((5, 40), (2, 60)), min_gain=0.0, min_errors=0.0)
+
 
 @dataclass(frozen=True)
 class Look:
-    """One decision: the move to play, the network's own, and how the last moves standing did."""
+    """One decision: the move to play, the network's own, and how the moves that passed the
+    screening did."""
 
     chosen: int
     own: int
-    #: The moves of the final round. Empty when it did not look.
+    #: Those moves. Empty when it did not look.
     moves: list[int] = field(default_factory=list)
-    #: Per move and redeal: 1 for a win, 0.5 for a draw, 0 for a loss.
+    #: Per move and redeal: 1 for a win, 0.5 for a draw, 0 for a loss. NaN from the round on that
+    #: went on without the move.
     win: np.ndarray = field(default_factory=lambda: np.empty((0, 0)))
-    #: Per move and redeal: the final score difference.
+    #: Per move and redeal: the final score difference, or NaN.
     margin: np.ndarray = field(default_factory=lambda: np.empty((0, 0)))
     #: What the other side's tickets were drawn from: `Guess`'s hands, and how likely each is.
     #: `None` when they were dealt evenly, or it did not look.
@@ -160,10 +172,10 @@ class LookAheadAgent(LearnedAgent):
         candidates = [
             Candidate(
                 action=move,
-                total=float(win.mean()),
+                total=float(np.nanmean(win)),
                 rule=None,
-                terms=[("win_rate", float(win.mean()))],
-                facts=[("mean_margin", float(margin.mean())), *of_network[move]],
+                terms=[("win_rate", float(np.nanmean(win)))],
+                facts=[("mean_margin", float(np.nanmean(margin))), *of_network[move]],
             )
             for move, win, margin in zip(look.moves, look.win, look.margin, strict=True)
         ]
@@ -172,7 +184,7 @@ class LookAheadAgent(LearnedAgent):
             alone,
             chosen=look.chosen,
             rule="look_ahead_agrees" if look.chosen == look.own else "look_ahead_overrules",
-            context=[*alone.context, ("playouts", float(self.rule.deals))],
+            context=[*alone.context, ("playouts", float(look.win.shape[1]))],
             candidates=candidates[:top_k],
         )
 
@@ -193,13 +205,17 @@ class LookAheadAgent(LearnedAgent):
         rng = _stream(state, game_id, "look-ahead")
         if len(moves) > self.rule.finalists + 1:
             worth = self._worth(*self._play_out(state, moves, self.rule.screen, rng, odds))
-            best = np.argsort(-worth, kind="stable")[: self.rule.finalists]
-            moves = [moves[i] for i in best]
-            if own not in moves:
-                moves.append(own)
+            moves = [moves[i] for i in _best(worth, self.rule.finalists, moves.index(own))]
         win, margin = self._play_out(state, moves, self.rule.deals, rng, odds)
-        best = int(self._worth(win, margin).argmax())
-        clear = self._is_clear(win[best] - win[moves.index(own)])
+        mine, left = moves.index(own), np.arange(len(moves))
+        for keep, deals in self.rule.then:
+            worth = self._worth(win[left], margin[left])
+            left = left[_best(worth, keep, int(np.flatnonzero(left == mine)[0]))]
+            more = np.full((2, len(moves), deals), np.nan)
+            more[:, left] = self._play_out(state, [moves[i] for i in left], deals, rng, odds)
+            win, margin = np.hstack([win, more[0]]), np.hstack([margin, more[1]])
+        best = left[self._worth(win[left], margin[left]).argmax()]
+        clear = self._is_clear(win[best] - win[mine])
         return Look(moves[best] if clear else own, own, moves, win, margin, guess)
 
     def _guess(self, state: ttr_rust.State, game_id: int) -> tuple[np.ndarray, np.ndarray] | None:
@@ -236,6 +252,12 @@ class LookAheadAgent(LearnedAgent):
         error = gain.std() / np.sqrt(len(gain))
         mean = gain.mean()
         return bool(mean >= self.rule.min_gain and mean > self.rule.min_errors * error)
+
+
+def _best(worth: np.ndarray, n: int, own: int) -> np.ndarray:
+    """Where in `worth` its `n` largest are, the largest first, and `own`."""
+    best = np.argsort(-worth, kind="stable")[:n]
+    return best if own in best else np.append(best, own)
 
 
 def _odds(guess: tuple[np.ndarray, np.ndarray] | None) -> ttr_rust.Odds | None:
@@ -283,8 +305,11 @@ def fingerprint(path: str | Path) -> tuple[str, str, str]:
         likeliest.append((int(hands[p.argmax()]), round(float(p.max()), 2)))
     moves = bot.act_positions(states, seeds)
     weights = [w.tolist() for w in bot.guess.anyone.state_dict().values()]
+    rule = asdict(bot.rule)
+    if not bot.rule.then:  # As the rule was before it could have more rounds.
+        del rule["then"]
     return (
-        _digest([params, asdict(bot.rule), weights], 16),
+        _digest([params, rule, weights], 16),
         _digest([behaviour, redeals, likeliest, moves], 8),
         map_name,
     )
